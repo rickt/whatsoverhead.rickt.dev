@@ -1047,9 +1047,12 @@ def get_cached_airport(code: str, response: Response, mode: str = "departures"):
             raise HTTPException(status_code=404, detail="Approach data is not available yet.")
         updated = cached_doc["updatedAt"]
         stale = time.time() - updated > 120
+        title = cached_doc.get("title") or f"What's Taking Off at {cached_doc['code']}?"
+        meta = cached_doc.get("meta") or {}
         return {
             "airportKey": airport_key, "code": cached_doc["code"],
-            "title": f"What's Landing at {cached_doc['code']}?",
+            "title": title.replace("Taking Off", "Landing", 1),
+            "lat": meta.get("fetch_lat"), "lon": meta.get("fetch_lon"),
             "updatedAt": updated, "provider": cached_doc["provider"],
             "stale": stale, "results": [] if stale else approaches,
         }

@@ -86,6 +86,13 @@ class AirportCacheTest(ShortcutTest):
         self.assertEqual(landing["results"][0]["runway"], "25L")
         self.assertEqual(landing["results"][0]["flight"], "UAL123")
         self.assertEqual(landing["updatedAt"], departures["updatedAt"])
+        for code, doc in docs.items():
+            with self.subTest(code=code):
+                self.doc.get.return_value.to_dict.side_effect = lambda: deepcopy(doc)
+                data = self.client.get(f"/cached?code={code}&mode=landing").json()
+                self.assertEqual(data["title"].replace("Landing", "Taking Off"), config[code]["title"])
+                self.assertEqual(data["lat"], doc["meta"]["fetch_lat"])
+                self.assertEqual(data["lon"], doc["meta"]["fetch_lon"])
         self.assertEqual(self.fetch.call_count, len(config))
 
     def test_legacy_cache_empty_and_stale(self):

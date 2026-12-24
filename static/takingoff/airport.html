@@ -111,6 +111,10 @@
             font-size: 0.9rem;
             margin: 0;
         }
+        .approaches .panel-subtitle {
+            font-size: 0.75rem;
+            opacity: 0.58;
+        }
 
         .error { color: red; }
         .success { color: green; }
@@ -199,6 +203,10 @@
             border-radius: inherit;
             text-decoration: none;
             color: var(--text-color);
+            white-space: nowrap;
+        }
+        @media (max-width: 380px) {
+            #traffic a { padding-inline: 10px; }
         }
         #traffic a[aria-current] {
             background: var(--text-color);
@@ -229,7 +237,8 @@
 
             <p id="headline" class="h3 fw-bold site-title">What's Taking Off?</p>
             <nav id="traffic" aria-label="Airport traffic" hidden>
-                <a id="departuresLink">Taking off</a>
+                <a href="/">Overhead</a>
+                <a id="departuresLink">Taking Off</a>
                 <a id="landingLink">Landing</a>
             </nav>
 
@@ -421,6 +430,7 @@
             hintEl.appendChild(summary);
             hintEl.appendChild(updated);
             hintEl.appendChild(seeOverhead);
+            return updated;
         }
 
         function setTitleAndHeader(titleText) {
@@ -490,7 +500,9 @@
         }
 
         function showApproaches(cached) {
-            const { panel, content } = createPanel('On approach', 'Estimated runway and distance to threshold');
+            const subtitle = cached.results.length ? 'Estimated runway and distance to threshold' : '';
+            const { panel, content } = createPanel(`${cached.code} — On approach`, subtitle);
+            panel.classList.add('approaches');
             panelsEl.replaceChildren(panel);
             for (const flight of cached.results) {
                 const row = document.createElement('div');
@@ -510,11 +522,18 @@
                 }
                 content.appendChild(row);
             }
-            if (!cached.results.length) content.textContent = 'No aircraft detected on final approach.';
+            if (!cached.results.length) {
+                showPanelMessage(content, 'No aircraft detected on final approach.', false);
+            }
+            if (Number.isFinite(cached.lat) && Number.isFinite(cached.lon)) {
+                addMapLink(panel, cached.lat, cached.lon, 11, cached.code, 'On approach');
+            }
+            const updated = setHintSummary(1, cached.code, '');
             function updateAge() {
                 const age = Math.max(0, Math.floor(Date.now() / 1000) - cached.updatedAt);
-                setHintText(`Last updated ${formatAge(age)}.`);
+                updated.textContent = `Last updated ${formatAge(age)}.`;
                 if (cached.stale || age > 120) {
+                    panel.querySelector('.panel-subtitle')?.remove();
                     content.textContent = 'Approach data is out of date. Refresh to check again.';
                     return;
                 }
