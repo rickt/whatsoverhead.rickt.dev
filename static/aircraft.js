@@ -4,7 +4,8 @@ function aircraftLink(label, icao) {
         return document.createTextNode(label);
     }
     const link = document.createElement('a');
-    link.href = 'https://globe.adsbexchange.com/?icao=' + icao.toLowerCase();
+    link.href = `https://globe.adsbexchange.com/?icao=${icao.toLowerCase()}`
+        + '&zoom=10&hideSidebar&trackLabels&enableLabels&extendedLabels=1';
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.textContent = label;
