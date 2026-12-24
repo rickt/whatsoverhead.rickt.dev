@@ -1,12 +1,16 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-48ZKP0XD0B"></script>
     <script>
+    if (location.hostname.endsWith('.rickt.dev')) {
+        const analytics = document.createElement('script');
+        analytics.src = 'https://www.googletagmanager.com/gtag/js?id=G-48ZKP0XD0B';
+        document.head.appendChild(analytics);
         window.dataLayer = window.dataLayer || [];
         function gtag(){dataLayer.push(arguments);}
         gtag('js', new Date());
         gtag('config', 'G-48ZKP0XD0B');
+    }
     </script>
 
     <meta charset="UTF-8">
@@ -14,8 +18,9 @@
     <title>What's Taking Off?</title>
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="icon" href="https://whatsoverhead.rickt.dev/static/takingoff.ico" type="image/x-icon">
+    <link rel="icon" href="../takingoff.ico" type="image/x-icon">
 
+    <link rel="stylesheet" href="/static/aircraft.css">
     <style>
         :root {
             --background-color: #ffffff;
@@ -73,49 +78,6 @@
         [data-theme="dark"] #themeSwitcher {
             border-color: #4a4f57;
             background-color: rgba(34, 38, 44, 0.92);
-        }
-
-        .panel {
-            background-color: var(--chatbox-background);
-            color: var(--text-color);
-            border: 1px solid var(--chatbox-border);
-            width: 100%;
-            max-width: 800px;
-            padding: 18px;
-            border-radius: 8px;
-            margin: 12px auto;
-            text-align: left;
-        }
-
-        .panel-header {
-            display: flex;
-            align-items: baseline;
-            justify-content: space-between;
-            gap: 12px;
-            flex-wrap: wrap;
-            margin-bottom: 10px;
-        }
-
-        .panel-title {
-            font-weight: 700;
-            margin: 0;
-            font-size: 1.05rem;
-        }
-
-        .panel-subtitle {
-            opacity: 0.85;
-            font-size: 0.9rem;
-            margin: 0;
-        }
-
-        .error { color: red; }
-        .success { color: green; }
-        [data-theme="dark"] .success { color: #8FD19E; }
-
-        .link-centered {
-            text-align: center;
-            display: block;
-            margin-top: 12px;
         }
 
         .spinner-row {
@@ -182,9 +144,9 @@
             margin-top: 0;
             margin-bottom: 16px;
         }
+
     </style>
 
-    <link rel="icon" href="/plane.ico" type="image/x-icon">
 </head>
 
 <body class="d-flex flex-column min-vh-100" data-theme="light">
@@ -192,13 +154,17 @@
     <div class="container flex-fill">
         <div class="text-center my-3">
             <a href="/" class="site-logo-link"><img
-                src="https://whatsoverhead.rickt.dev/static/takingoff.png"
+                src="../takingoff.png" onerror="this.hidden = true; this.parentNode.textContent = '✈'"
                 class="img-fluid site-logo-img"
                 alt="What's Taking Off?"></a>
 
             <p id="headline" class="h3 fw-bold site-title">What's Taking Off?</p>
+            <nav id="traffic" aria-label="Airport traffic" hidden>
+                <a id="overheadLink" href="/">Overhead</a>
+                <a id="departuresLink">Taking Off</a>
+                <a id="landingLink">Landing</a>
+            </nav>
 
-            <!-- We will render one panel per view here -->
             <div id="panels"></div>
 
             <div id="hint" class="mt-3 hint-text"></div>
@@ -208,13 +174,15 @@
 
     <footer class="footer mt-auto py-3 text-center">
         <div class="container">
-            <p class="mb-0">2025 by <a href="https://rickt.dev/" class="text-body">rickt</a></p>
+            <p class="mb-0">2025 by <a href="https://rickt.dev/" class="text-body">rickt</a>
+                · Data from <a href="https://adsb.fi/">adsb.fi</a></p>
         </div>
     </footer>
 
     <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.min.js"></script>
 
+    <script src="/static/aircraft.js"></script>
     <script>
         // ----- Theme handling -----
         const body = document.body;
@@ -230,7 +198,9 @@
             themeSwitcher.setAttribute('title', isDark ? 'Switch to light mode' : 'Switch to dark mode');
         }
 
-        const savedTheme = localStorage.getItem(THEME_PREF_KEY);
+        // Sandboxed file previews can disable browser storage.
+        let savedTheme = null;
+        try { savedTheme = localStorage.getItem(THEME_PREF_KEY); } catch (_) {}
         if (savedTheme === 'dark' || savedTheme === 'light') {
             setTheme(savedTheme);
         } else {
@@ -238,14 +208,14 @@
         }
 
         prefersDarkScheme.addEventListener("change", (e) => {
-            const persistedTheme = localStorage.getItem(THEME_PREF_KEY);
-            if (persistedTheme === 'dark' || persistedTheme === 'light') return;
+            if (savedTheme === 'dark' || savedTheme === 'light') return;
             setTheme(e.matches ? "dark" : "light");
         });
         themeSwitcher.addEventListener("click", () => {
             const currentTheme = body.getAttribute("data-theme");
             const nextTheme = currentTheme === "light" ? "dark" : "light";
-            localStorage.setItem(THEME_PREF_KEY, nextTheme);
+            savedTheme = nextTheme;
+            try { localStorage.setItem(THEME_PREF_KEY, nextTheme); } catch (_) {}
             setTheme(nextTheme);
         });
 
@@ -253,7 +223,10 @@
         const panelsEl = document.getElementById('panels');
         const hintEl = document.getElementById('hint');
         const airportLinksEl = document.getElementById('airportLinks');
-        const API_BASE = 'https://api.whatsoverhead.rickt.dev';
+        const standalone = location.protocol === 'file:' || window.origin === 'null';
+        const API_BASE = location.hostname.endsWith('.rickt.dev')
+            ? 'https://api.whatsoverhead.rickt.dev' : '';
+        const landing = new URLSearchParams(location.search).get('mode') === 'landing';
 
         function getRoute() {
             const params = new URLSearchParams(window.location.search);
@@ -261,17 +234,21 @@
             let view = (params.get('view') || '').trim();
             if (view === 'undefined' || view === 'null') view = '';
 
-            if (!code) {
-                const parts = window.location.pathname.split('/').filter(Boolean);
-                code = (parts[0] || '').trim();
-                view = (parts[1] || '').trim();
+            if (!code && !standalone) {
+                const route = location.pathname.match(/^\/([a-z]{3})(?:\/([\w-]+))?\/?$/i);
+                if (route) {
+                    code = route[1];
+                    view = route[2] || view;
+                }
             }
 
             return { code: code.toLowerCase(), view: view.toLowerCase() };
         }
 
-        async function loadCachedAirport(code) {
-            const url = `${API_BASE}/cached?code=${encodeURIComponent(code)}`;
+        async function loadCachedAirport(code, view) {
+            const url = `${API_BASE}/cached?code=${encodeURIComponent(code)}`
+                + (landing ? '&mode=landing' : '&mode=departures')
+                + (view && !landing ? '&view=' + encodeURIComponent(view) : '');
             const resp = await fetch(url, { cache: 'no-store' });
 
             if (resp.status === 404) {
@@ -281,11 +258,7 @@
             }
 
             if (!resp.ok) {
-                let text = '';
-                try {
-                    text = await resp.text();
-                } catch (_) {}
-                throw new Error(text || `Failed to load cached data (${resp.status}).`);
+                throw new Error(resp.status === 400 ? 'Unknown airport view.' : 'Flight data unavailable. Try again shortly.');
             }
 
             return await resp.json();
@@ -298,7 +271,7 @@
             return Array.isArray(data?.airports) ? data.airports : [];
         }
 
-        function renderAirportLinks(airports, currentCode) {
+        function renderAirportLinks(airports, currentCode, site = '') {
             airportLinksEl.innerHTML = '';
             if (!Array.isArray(airports) || airports.length === 0) return;
 
@@ -311,7 +284,7 @@
             if (items.length === 0) return;
             items.forEach((item) => {
                 const a = document.createElement('a');
-                a.href = `/static/takingoff/airport.html?code=${encodeURIComponent(item.key)}`;
+                a.href = site + airportUrl(item.key, landing);
                 if (currentCode && item.key === currentCode.toLowerCase()) {
                     a.innerHTML = `<mark class="bg-warning-subtle text-success fw-bold">${item.code}</mark>`;
                 } else {
@@ -336,66 +309,16 @@
             hintEl.textContent = text || '';
         }
 
-        function setHintSummary(viewCount, airportCode, lastUpdatedText) {
+        function setHintSummary() {
             hintEl.className = 'mt-3 hint-row';
-            hintEl.innerHTML = '';
-
-            const summary = document.createElement('span');
-            summary.textContent = `Showing ${viewCount} cached view${viewCount === 1 ? '' : 's'} for `;
-
-            const airportMark = document.createElement('mark');
-            airportMark.className = 'bg-warning-subtle text-success fw-bold';
-            airportMark.textContent = airportCode;
-            summary.appendChild(airportMark);
-            summary.appendChild(document.createTextNode('.'));
-
             const updated = document.createElement('span');
-            updated.textContent = lastUpdatedText;
-
-            const seeOverhead = document.createElement('span');
-            seeOverhead.appendChild(document.createTextNode('See '));
-            const link = document.createElement('a');
-            link.href = '/';
-            link.textContent = "What's Overhead";
-            seeOverhead.appendChild(link);
-            seeOverhead.appendChild(document.createTextNode('.'));
-
-            hintEl.appendChild(summary);
-            hintEl.appendChild(updated);
-            hintEl.appendChild(seeOverhead);
+            hintEl.replaceChildren(updated);
+            return updated;
         }
 
         function setTitleAndHeader(titleText) {
             document.title = titleText;
             headlineEl.textContent = titleText;
-        }
-
-        function createPanel(title, subtitle) {
-            const panel = document.createElement('div');
-            panel.className = 'panel';
-
-            const header = document.createElement('div');
-            header.className = 'panel-header';
-
-            const left = document.createElement('div');
-            const h = document.createElement('p');
-            h.className = 'panel-title';
-            h.textContent = title;
-
-            const s = document.createElement('p');
-            s.className = 'panel-subtitle';
-            s.textContent = subtitle || '';
-
-            left.appendChild(h);
-            if (subtitle) left.appendChild(s);
-
-            header.appendChild(left);
-            panel.appendChild(header);
-
-            const content = document.createElement('div');
-            panel.appendChild(content);
-
-            return { panel, content };
         }
 
         function showPanelLoading(contentEl, message) {
@@ -414,28 +337,86 @@
             const p = document.createElement('p');
             p.textContent = message;
             p.style.whiteSpace = 'pre-line';
-            p.className = isError ? 'error' : 'success';
+            p.className = isError ? 'error' : 'muted';
             contentEl.appendChild(p);
         }
 
-        function addMapLink(contentEl, lat, lon, zoom, airportCode, viewLabel) {
-            const mapUrl = `https://globe.adsbexchange.com/?lat=${lat}&lon=${lon}&zoom=${zoom}`;
-            const link = document.createElement('a');
-            link.href = mapUrl;
-            link.textContent = viewLabel
-                ? `Click HERE for aircraft map above ${airportCode} (${viewLabel}).`
-                : `Click HERE for aircraft map above ${airportCode}.`;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.className = 'link-centered';
-            contentEl.appendChild(link);
+        function showTraffic(cached) {
+            if (typeof cached.stale !== 'boolean') throw new Error('Airport data is unavailable.');
+            setTitleAndHeader(cached.title);
+            const label = landing ? 'On approach' : 'Departures';
+            const reference = landing ? 'to threshold' : 'from runway end';
+            const subtitle = cached.results.length ? 'Estimated runway and distance ' + reference : '';
+            const { panel, content } = createPanel(`${cached.code} — ${label}`, subtitle);
+            panelsEl.replaceChildren(panel);
+            for (const flight of cached.results) content.appendChild(flightRow(flight));
+            if (!cached.results.length) {
+                showPanelMessage(content, landing ? 'No aircraft detected on final approach.' : 'No departures detected.', false);
+            }
+            const history = addText(panel, 'section', '', 'recent');
+            if (cached.recent?.length) {
+                addText(history, 'h2', 'Recent departures');
+                for (const flight of cached.recent) history.appendChild(flightRow(flight, true));
+            }
+            if (Number.isFinite(cached.lat) && Number.isFinite(cached.lon)) {
+                addMapLink(panel, cached.lat, cached.lon, 11, `View aircraft map for ${cached.code}`);
+            }
+            const updated = setHintSummary();
+            let expired = false;
+            return () => {
+                const now = Math.floor(Date.now() / 1000);
+                const age = Math.max(0, now - cached.updatedAt);
+                updated.textContent = 'Last updated ' + formatAge(age);
+                if (!expired && (cached.stale || age > 120)) {
+                    expired = true;
+                    showPanelMessage(content, 'Flight data is out of date.', false);
+                    panel.querySelector('.panel-subtitle')?.remove();
+                }
+                for (const status of history.querySelectorAll('[data-seen]')) {
+                    const seconds = Math.max(0, now - Number(status.dataset.seen));
+                    if (seconds >= 300) status.parentElement.remove();
+                    else status.textContent = 'Last seen ' + formatAge(seconds);
+                }
+                history.hidden = !history.querySelector('.flight');
+            };
+        }
+
+        async function watchTraffic(code, view) {
+            let cached = await loadCachedAirport(code, view);
+            let updateAge = showTraffic(cached);
+            let next = cached.updatedAt + 30;
+            async function tick() {
+                updateAge();
+                const now = Date.now() / 1000;
+                if (!document.hidden && now >= next) {
+                    try {
+                        cached = await loadCachedAirport(code, view);
+                        updateAge = showTraffic(cached);
+                        updateAge();
+                        next = Math.max(now + 15, cached.updatedAt + 30);
+                    } catch (_) {
+                        next = now + 30;
+                        hintEl.textContent = 'Refresh failed. Retrying shortly.';
+                    }
+                }
+                setTimeout(tick, 1000);
+            }
+            tick();
         }
 
         document.addEventListener('DOMContentLoaded', async () => {
             try {
                 panelsEl.innerHTML = '';
                 const { code, view } = getRoute();
-                const supportedAirports = await loadSupportedAirports();
+                if (standalone) {
+                    setTitleAndHeader("Airport traffic");
+                    setHintText('Live data is unavailable here. Choose an airport to open the live site.');
+                    const airports = ['cdg', 'hnd', 'jfk', 'lax', 'lga', 'lgw', 'lhr', 'nrt'];
+                    renderAirportLinks(airports.map(key => ({key})), '', 'https://whatsoverhead.rickt.dev');
+                    return;
+                }
+                showTrafficLinks(code, landing ? 'landing' : 'departures');
+                const supportedAirports = await loadSupportedAirports().catch(() => []);
                 renderAirportLinks(supportedAirports, code);
                 const airportsByKey = {};
                 supportedAirports.forEach(a => {
@@ -444,8 +425,10 @@
                 });
 
                 if (!code) {
-                    setTitleAndHeader("What's Taking Off?");
-                    setHintText('Try: /airport.html?code=lax or /airport.html?code=jfk');
+                    setTitleAndHeader(landing ? "What's Landing?" : "What's Taking Off?");
+                    setHintText(supportedAirports.length
+                        ? 'Choose an airport.'
+                        : 'Airport list unavailable. Try again shortly.');
                     return;
                 }
 
@@ -463,83 +446,19 @@
                 }
 
                 const guessedCode = code.toUpperCase();
-                setTitleAndHeader(`What's Taking Off at ${guessedCode}?`);
+                setTitleAndHeader(`What's ${landing ? 'Landing' : 'Taking Off'} at ${guessedCode}?`);
                 const loadingPanel = createPanel(`${guessedCode} — Loading`, '');
                 panelsEl.appendChild(loadingPanel.panel);
-                showPanelLoading(loadingPanel.content, 'Loading cached departures...');
+                showPanelLoading(loadingPanel.content, landing ? 'Checking approaches...' : 'Loading cached departures...');
 
-                const cached = await loadCachedAirport(code);
-                const airportCode = (cached.code || guessedCode).toUpperCase();
-                const titleText = cached.title || `What's Taking Off at ${airportCode}?`;
-                setTitleAndHeader(titleText);
-
-                const allResults = Array.isArray(cached.results) ? cached.results : [];
-                if (allResults.length === 0) {
-                    panelsEl.innerHTML = '';
-                    const { panel, content } = createPanel(airportCode, '');
-                    panelsEl.appendChild(panel);
-                    showPanelMessage(content, 'No cached views found for this airport yet.', true);
-                    setHintText('Cache warming up, try again in a minute.');
-                    return;
-                }
-
-                const resultsByView = {};
-                allResults.forEach(r => {
-                    const key = String(r?.view || '').toLowerCase();
-                    if (key && !resultsByView[key]) resultsByView[key] = r;
-                });
-
-                let selectedResults = allResults.slice();
-                if (view) {
-                    const picked = resultsByView[view];
-                    if (!picked) {
-                        panelsEl.innerHTML = '';
-                        const { panel, content } = createPanel(airportCode, '');
-                        panelsEl.appendChild(panel);
-                        showPanelMessage(content, `Unknown view "${view}" for ${airportCode}.`, true);
-                        const available = Object.keys(resultsByView).sort((a, b) => a.localeCompare(b));
-                        setHintText(available.length ? `Available views: ${available.join(', ')}` : '');
-                        return;
-                    }
-                    selectedResults = [picked];
-                } else {
-                    selectedResults.sort((a, b) => {
-                        const av = String(a?.view || '');
-                        const bv = String(b?.view || '');
-                        return av.localeCompare(bv);
-                    });
-                }
-
-                panelsEl.innerHTML = '';
-                selectedResults.forEach(result => {
-                    const viewName = String(result?.view || '').toLowerCase();
-                    const label = result?.label || (viewName ? viewName.toUpperCase() : 'Departures');
-                    const lat = Number(result?.lat);
-                    const lon = Number(result?.lon);
-                    const mapZoom = Number.isFinite(Number(result?.mapZoom)) ? Number(result.mapZoom) : 12.5;
-                    const subtitle = (Number.isFinite(lat) && Number.isFinite(lon)) ? `${lat}, ${lon}` : '';
-                    const { panel, content } = createPanel(`${airportCode} — ${label}`, subtitle);
-                    panelsEl.appendChild(panel);
-
-                    const message = (result?.message || '').trim();
-                    showPanelMessage(content, message || 'No cached message for this view yet.', !message);
-                    if (Number.isFinite(lat) && Number.isFinite(lon)) {
-                        addMapLink(content, lat, lon, mapZoom, airportCode, label);
-                    }
-                });
-
-                const updatedAtSec = Number(cached.updatedAt);
-                const ageSeconds = Number.isFinite(updatedAtSec) ? Math.max(0, Math.floor(Date.now() / 1000) - updatedAtSec) : NaN;
-                const lastUpdatedText = Number.isFinite(updatedAtSec) ? `Last updated ${formatAge(ageSeconds)}.` : 'Last updated unknown.';
-                setHintSummary(selectedResults.length, airportCode, lastUpdatedText);
-
+                await watchTraffic(code, view);
             } catch (err) {
                 panelsEl.innerHTML = '';
                 const { panel, content } = createPanel('Error', '');
                 panelsEl.appendChild(panel);
                 if (err?.status === 404) {
                     showPanelMessage(content, 'Cache warming up, try again in a minute.', true);
-                    setHintText('No cached data yet. The scheduler will populate this shortly.');
+                    setHintText('No cached data yet.');
                     return;
                 }
                 showPanelMessage(content, err?.message || 'Failed to initialize page.', true);

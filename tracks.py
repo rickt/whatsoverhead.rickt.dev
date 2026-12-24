@@ -1,0 +1,79 @@
+"""Position and velocity from a single ADS-B snapshot."""
+import re
+from dataclasses import dataclass
+from math import cos, isfinite, radians, sin
+
+
+MAX_POSITION_AGE_S = 15
+
+
+def aircraft_icao(ac):
+    """Use only the aircraft address. A leading ~ marks a non-ICAO address."""
+    address = ac.get("hex")
+    if not isinstance(address, str):
+        return None
+    address = address.strip().lower()
+    if address in ("000000", "ffffff") or not re.fullmatch(r"[0-9a-f]{6}", address):
+        return None
+    return address
+
+
+def number(value):
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if isfinite(result) else None
+
+
+def vertical_rate(ac):
+    rate = number(ac.get("geom_rate"))
+    return rate if rate is not None else number(ac.get("baro_rate"))
+
+
+def snapshot_age(data, now):
+    timestamp = number(data.get("now"))
+    if timestamp is None:
+        return 0.0
+    if timestamp > 1e12:
+        timestamp /= 1000
+    return max(0.0, now - timestamp)
+
+
+@dataclass
+class Track:
+    lat: float
+    lon: float
+    altitude_ft: float
+    speed_m_s: float
+    heading: float
+    rate_ft_min: float
+    age_s: float
+    has_rate: bool
+
+    def offset(self, lat, lon):
+        """East and north in metres, projected to the time of the request."""
+        dx = (self.lon - lon + 180) % 360 - 180
+        east = 6371000 * radians(dx) * cos(radians((lat + self.lat) / 2))
+        north = 6371000 * radians(self.lat - lat)
+        advance = self.speed_m_s * self.age_s
+        return east + advance * sin(radians(self.heading)), north + advance * cos(radians(self.heading))
+
+
+def read_track(ac, snapshot_age_s):
+    if not isinstance(ac, dict) or str(ac.get("alt_baro")).lower() == "ground":
+        return None
+    altitude = number(ac.get("alt_geom"))
+    if altitude is None:
+        altitude = number(ac.get("alt_baro"))
+    lat, lon, gs, heading = (number(ac.get(k)) for k in ("lat", "lon", "gs", "track"))
+    age = number(ac.get("seen_pos", ac.get("seen", 0)))
+    if None in (lat, lon, gs, heading, age, altitude):
+        return None
+    if not (0 < gs < 1000 and 0 <= heading <= 360 and age >= 0):
+        return None
+    age += snapshot_age_s
+    if age > MAX_POSITION_AGE_S or abs(lat) > 90 or abs(lon) > 180:
+        return None
+    rate = vertical_rate(ac)
+    return Track(lat, lon, altitude, gs * 1852 / 3600, heading, rate or 0, age, rate is not None)

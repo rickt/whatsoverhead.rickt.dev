@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    {% if not dev %}
 	<script async src="https://www.googletagmanager.com/gtag/js?id=G-48ZKP0XD0B"></script>
 	<script>
   	 	window.dataLayer = window.dataLayer || [];
@@ -8,11 +9,13 @@
   	 	gtag('js', new Date());
   	 	gtag('config', 'G-48ZKP0XD0B');
 	</script>
+    {% endif %}
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>What's Overhead?</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" href="/static/takingoff.ico" type="image/x-icon">
+    <link rel="stylesheet" href="/static/aircraft.css">
     <style>
         :root {
             --background-color: #ffffff;
@@ -98,33 +101,6 @@
             background-color: var(--button-hover-background);
             border-color: var(--button-hover-background);
         }
-        #result {
-            background-color: var(--chatbox-background);
-            color: var(--text-color);
-            border: 1px solid var(--chatbox-border);
-            width: 100%;
-            max-width: 700px;
-            height: auto;
-            padding: 20px;
-            border-radius: 5px;
-            overflow-y: auto;
-            margin: 0 auto;
-            text-align: left;
-        }
-        .link-centered {
-            text-align: center;
-            display: block;
-            margin-top: 8px;
-        }
-        .error {
-            color: red;
-        }
-        .success {
-            color: green;
-        }
-        [data-theme="dark"] .success {
-            color: #8FD19E;
-        }
         .airport-links {
             text-align: center;
             margin-top: 14px;
@@ -169,30 +145,30 @@
     <div class="container flex-fill">
         <div class="text-center my-3">
             <a href="/" class="site-logo-link"><img src="/static/takingoff.png" class="img-fluid site-logo-img" alt="What's Taking Off?"></a>
-            <p class="h3 fw-bold site-title">What's Overhead?</p>
-            <button id="findPlaneBtn" class="btn btn-primary mb-4">Find Nearest Aircraft</button>
-            <div id="result" class="mt-4">
-                <div id="spinner" class="d-none">
-                    <div class="spinner-border text-primary" role="status">
-                        <span class="visually-hidden">Loading...</span>
-                    </div>
-                    <p class="mt-2">Requesting location...</p>
-                </div>
-            </div>
+            <p class="h3 fw-bold site-title">What's Overhead?{% if dev %} (dev){% endif %}</p>
+            <nav id="traffic" class="mb-3" aria-label="Airport traffic">
+                <a id="overheadLink" href="/" aria-current="page">Overhead</a>
+                <a id="departuresLink" href="/static/takingoff/airport.html">Taking Off</a>
+                <a id="landingLink" href="/static/takingoff/airport.html?mode=landing">Landing</a>
+            </nav>
+            <button id="findPlaneBtn" class="btn btn-primary">Find Nearest Aircraft</button>
+            <div><button id="heardBtn" class="btn btn-link mt-2" style="color:var(--link-color)">What did I just hear?</button></div>
+            <div id="result" aria-live="polite"></div>
             <div id="locationHint" class="mt-3" style="opacity:0.85;">You must grant Location Access to this page for What's Overhead to work!</div>
             <div class="airport-links">
-                <div class="airport-links-label">See what's taking off at:</div>
+                <div class="airport-links-label">Takeoffs and landings</div>
                 <div id="airportLinks" class="airport-links-grid">Loading...</div>
             </div>
         </div>
     </div>
     <footer class="footer mt-auto py-3 text-center">
         <div class="container">
-            <p class="mb-0">2025 by <a href="https://rickt.dev/" class="text-body">rickt</a></p>
+            <p class="mb-0">2025 by <a href="https://rickt.dev/" class="text-body">rickt</a> · Data from <a href="https://adsb.fi/">adsb.fi</a></p>
         </div>
     </footer>
     <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.min.js"></script>
+    <script src="/static/aircraft.js"></script>
     <script>
         const body = document.body
         const themeSwitcher = document.getElementById('themeSwitcher')
@@ -228,14 +204,20 @@
         const resultDiv = document.getElementById('result')
         const airportLinksEl = document.getElementById('airportLinks')
         const findPlaneBtn = document.getElementById('findPlaneBtn')
-        const API_BASE = 'https://api.whatsoverhead.rickt.dev'
+        const API_BASE = location.hostname === 'whatsoverhead.rickt.dev'
+            ? 'https://api.whatsoverhead.rickt.dev' : ''
         function displayMessage(message, isError = false) {
-            resultDiv.innerHTML = ''
-            const p = document.createElement('p')
-            p.textContent = message
-            p.className = isError ? 'error' : 'success'
-            p.style.margin = '0'
-            resultDiv.appendChild(p)
+            const panel = document.createElement('div')
+            panel.className = 'panel'
+            addText(panel, 'div', message, isError ? 'error' : 'muted')
+            resultDiv.replaceChildren(panel)
+        }
+        function displayAircraft(data, lat, lon, heard) {
+            const {panel, content} = createPanel(heard ? 'What did I just hear?' : 'Nearest aircraft')
+            if (data.flight) content.appendChild(flightRow(data))
+            else addText(content, 'div', data.message, 'muted')
+            addMapLink(panel, lat, lon, 12.5, 'View aircraft map near you')
+            resultDiv.replaceChildren(panel)
         }
         function showLoading(message = 'Requesting location...') {
             resultDiv.innerHTML = `
@@ -247,34 +229,23 @@
                 </div>
             `
         }
-        function fetchNearestPlane(lat, lon, dist = 5) {
+        function fetchNearestPlane(lat, lon, heard) {
             const params = new URLSearchParams({
                 lat: lat,
                 lon: lon,
-                dist: dist,
-                format: "text"
+                dist: 5,
+                format: "web"
             })
-            const url = `https://api.whatsoverhead.rickt.dev/nearest_plane?${params.toString()}`
+            if (heard) params.set('mode', 'heard')
+            const url = `${API_BASE}/nearest_plane?${params.toString()}`
             fetch(url)
                 .then(response => {
-                    if (!response.ok) {
-                        return response.text().then(errText => {
-                            throw new Error(errText || 'unknown error occurred.')
-                        })
-                    }
-                    return response.text()
+                    if (!response.ok) throw new Error('Flight data unavailable. Try again shortly.')
+                    return response.json()
                 })
                 .then(data => {
-                    if (data) {
-                        displayMessage(data, false)
-                        const mapUrl = `https://globe.adsbexchange.com/?lat=${lat}&lon=${lon}&zoom=12.5`
-                        const link = document.createElement('a')
-                        link.href = mapUrl
-                        link.textContent = 'Click HERE for aircraft map above you.'
-                        link.target = '_blank'
-                        link.rel = 'noopener noreferrer'
-                        link.className = 'link-centered'
-                        resultDiv.appendChild(link)
+                    if (data?.flight || data?.message) {
+                        displayAircraft(data, lat, lon, heard)
                     } else {
                         displayMessage('No data received from the api.', true)
                     }
@@ -306,7 +277,10 @@
             }
         }
 
-        findPlaneBtn.addEventListener('click', () => {
+        findPlaneBtn.addEventListener('click', () => lookup(false))
+        document.getElementById('heardBtn').addEventListener('click', () => lookup(true))
+
+        function lookup(heard) {
             showLoading()
             if (!navigator.geolocation) {
                 displayMessage('geolocation is not supported by your browser.', true)
@@ -314,7 +288,7 @@
             }
             navigator.geolocation.getCurrentPosition(
                 (position) => {
-                    fetchNearestPlane(position.coords.latitude, position.coords.longitude, 5)
+                    fetchNearestPlane(position.coords.latitude, position.coords.longitude, heard)
                 },
                 errorCallback,
                 {
@@ -323,7 +297,7 @@
                     maximumAge: 0
                 }
             )
-        })
+        }
 
         async function loadSupportedAirports() {
             try {
@@ -357,14 +331,16 @@
             }
             items.forEach((item) => {
                 const a = document.createElement('a')
-                a.href = `/static/takingoff/airport.html?code=${encodeURIComponent(item.key)}`
+                a.href = airportUrl(item.key, false)
                 a.textContent = item.code
                 airportLinksEl.appendChild(a)
             })
         }
 
         document.addEventListener('DOMContentLoaded', () => {
-            displayMessage('Click "Find Nearest Aircraft" to begin.')
+            const code = new URLSearchParams(location.search).get('code')
+            if (code && /^[a-z]{3}$/i.test(code)) showTrafficLinks(code.toLowerCase(), 'overhead')
+            displayMessage("Choose a search to identify an aircraft near you.")
             loadSupportedAirports().then(renderAirportLinks)
         })
     </script>

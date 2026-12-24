@@ -21,6 +21,91 @@ uses the free [adsb.fi](https://adsb.fi) [ADS-B API](https://github.com/adsbfi/o
 2. use as an API
 * `/nearest_plane` URL takes parameters and returns JSON or text as you prefer
 
+## Just Passed and Siri
+
+Select **What did I just hear?** on the home page to identify a recent flight.
+**Find Nearest Aircraft** still selects the closest aircraft by horizontal distance.
+
+Existing iOS Shortcuts can keep their URLs. To use Just Passed, append
+`&format=siri` after the Longitude variable in the `/nearest_plane` URL.
+Keep the `/health` request, location actions and **Speak Contents of URL** action as they are.
+Use the Latitude and Longitude variables in place of the braces below.
+
+```text
+https://api.whatsoverhead.rickt.dev/nearest_plane?lat={Latitude}&lon={Longitude}&format=siri
+```
+
+Siri gets short, plain text. If the provider fails, Siri gets a spoken error message
+with HTTP 200 so the Shortcut can read it. Use `&mode=nearest&format=siri` to
+hear the closest aircraft instead.
+
+For other clients, use `mode=heard` with `format=text` or `format=json`.
+The server gets one snapshot within 17 nautical miles. It projects each
+aircraft along its current track for up to 90 seconds into the past.
+The estimate uses ground speed, vertical rate, position age and a sound speed of 343 m/s.
+It favors sound that reached you about 10 seconds before the request.
+It can also report a nearby aircraft that is overhead now or approaching.
+Turns, weather and changes in speed can affect the result.
+
+In this mode, `dist` limits the horizontal distance at closest approach in km
+(default 5, maximum 30). Set `elevation_ft` to your elevation above sea level
+in feet if known. The default is sea level.
+For a match, JSON includes `closest_distance_km`, `seconds_since_pass` and
+`seconds_since_sound`. Negative times indicate a future event.
+
+Use `format=json&include_icao=true` with either lookup mode to get the aircraft
+address in `icao` for a match. The site uses this address for ADS-B Exchange links.
+If the address is missing or invalid, the site shows plain text.
+
+## Flight rows
+
+The site uses `/nearest_plane` with `format=web` for Overhead and Just Passed.
+This returns one flight row or a `message` if there is no match. Existing
+`text`, `json` and `siri` responses stay the same.
+
+All views use `config/airlines.json` to look up the three-letter callsign prefix.
+The file contains common display names. Check new prefixes against the
+[FAA company designators](https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html).
+The service reads the file once at startup. This lookup needs no network request.
+The inferred airline can differ from the airline that sold the ticket.
+
+A flight row includes `airline`, `ownop` and `year` when available. If the lookup
+has no match, the site can show the reported owner or operator. A registration
+alone does not identify an airline.
+
+## Airport pages
+
+Open `/static/takingoff/airport.html?code=lax`. Select **Taking Off** or **Landing**.
+Both tabs use one aircraft snapshot per airport. A visible page checks for new data.
+The service uses [OurAirports runway data](https://ourairports.com/data/) in
+`data/runways.csv`. Run `python data/gencoords.py` to see each runway direction,
+length and search radius. The service calculates the runway axis from both ends.
+The first group in each airport's `views` list is the primary view for older clients.
+
+Use `/cached?code=lax&mode=departures` or `/cached?code=lax&mode=landing` for JSON.
+Omit `mode` for the original response with a message for each visible view.
+Both modes give the same fields in `results`.
+
+* `icao` gives the aircraft address when available.
+* `flight`, `desc`, `runway` and `status` identify the flight, aircraft type,
+  estimated runway and detection status.
+* `distance_km` is the distance along the runway axis. `distance_reference` is
+  `threshold` for an approach, or `before_end` or `past_end` for a departure.
+* `altitude_ft`, `speed_knots`, `track_deg` and `vertical_rate_fpm` give the flight
+  data. A positive rate indicates a climb. A null rate indicates missing data.
+
+A green departure requires alignment and a climb of at least 250 ft/min.
+The service checks aircraft over the runway and up to 10 km past its end.
+Amber indicates a possible departure with weaker alignment or climb data.
+The `recent` list holds up to five detected departures from the last five minutes.
+The list excludes current flights. `lastSeenAt` is the observation time in Unix
+seconds. It does not give the time of liftoff.
+
+The service checks for descending aircraft within 12 km of the landing threshold.
+An approach cannot confirm touchdown. Both modes hide current results after
+two minutes and set `stale` to `true`. The endpoint returns HTTP 404 until the
+first poll supplies the data.
+
 ## API endpoints
 * render web page
   * **GET** `/`
@@ -53,7 +138,8 @@ uses the free [adsb.fi](https://adsb.fi) [ADS-B API](https://github.com/adsbfi/o
           | dist   | float  | 5.0     | Search radius in kilometers.          |
           | max_alt| float  | None    | Max altitude in feet (optional).      |
           | movement| string| None    | Filter: 'receding' or 'approaching'.  |
-          | format | string | json    | Response format (json or text).       |
+          | format | string | text    | Response format (text, json or siri). |
+          | mode   | string | nearest | Use heard or nearest. Siri defaults to heard. |
        ```
       * responses:
         * text:
@@ -83,6 +169,24 @@ uses the free [adsb.fi](https://adsb.fi) [ADS-B API](https://github.com/adsbfi/o
              "detail": "Error fetching data from ads-b API: Timeout occurred."
           }
           ```
+
+## Development service
+
+Use the dev Cloud Run URL for both the site and the API.
+Dev fetches an airport snapshot on request and reuses it for 30 seconds.
+The two tabs share this snapshot. Dev disables `/poll` and does not use Firestore.
+Dev records departures only when a request gets new data. The history resets
+when the instance stops.
+
+## Local tests
+
+Run these commands in a virtual environment from the repository root.
+The tests use simulated provider responses and Firestore documents.
+
+```sh
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s tests
+```
 
 ## notes
 * the github [workflow](https://github.com/rickt/whatsoverhead/tree/main/.github/workflows) has separate deploy logic for commits to dev or main
