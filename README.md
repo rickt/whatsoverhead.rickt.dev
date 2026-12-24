@@ -53,6 +53,10 @@ in feet if known. The default is sea level.
 For a match, JSON includes `closest_distance_km`, `seconds_since_pass` and
 `seconds_since_sound`. Negative times indicate a future event.
 
+Use `format=json&include_icao=true` with either lookup mode to get the aircraft
+address in `icao` for a match. The site uses this address for ADS-B Exchange links.
+If the address is missing or invalid, the site shows plain text.
+
 ## Airport pages
 
 Open `/static/takingoff/airport.html?code=lax`. Select **Taking Off** or **Landing**.
@@ -66,6 +70,7 @@ Use `/cached?code=lax&mode=departures` or `/cached?code=lax&mode=landing` for JS
 Omit `mode` for the original response with a message for each visible view.
 Both modes give the same fields in `results`.
 
+* `icao` gives the aircraft address when available.
 * `flight`, `desc`, `runway` and `status` identify the flight, aircraft type,
   estimated runway and detection status.
 * `distance_km` is the distance along the runway axis. `distance_reference` is

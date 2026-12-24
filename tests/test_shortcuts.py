@@ -59,6 +59,25 @@ class ExistingShortcuts(ShortcutTest):
             "relative_speed_knots": 150.0, "message": MESSAGE,
         })
 
+    def test_icao_is_opt_in_and_uses_the_selected_aircraft(self):
+        self.snapshot.return_value = {"aircraft": [dict(FAR, hex="781DD7"), dict(NEAR, hex=" 0aBCd1 ")]}
+        for mode, address in [("nearest", "0abcd1"), ("heard", "781dd7")]:
+            with self.subTest(mode=mode):
+                original = self.lookup(mode=mode, format="json").json()
+                self.assertNotIn("icao", original)
+                self.fetch.reset_mock()
+                linked = self.lookup(mode=mode, format="json", include_icao=True).json()
+                self.fetch.assert_called_once()
+                self.assertEqual(linked, dict(original, icao=address))
+        self.assertEqual(self.lookup().text, MESSAGE + "\n")
+        self.assertNotIn("781dd7", self.lookup(format="siri").text)
+
+    def test_no_link_for_invalid_or_non_icao_addresses(self):
+        for address in [None, 123456, "~781dd7", "000000", "ffffff", "123xy5", "a23456&x=y"]:
+            with self.subTest(address=address):
+                self.snapshot.return_value = {"aircraft": [dict(NEAR, hex=address)]}
+                self.assertIsNone(self.lookup(format="json", include_icao=True).json()["icao"])
+
     def test_movement_and_altitude(self):
         self.assertTrue(self.lookup(movement="receding").text.startswith("UAL123 is a"))
         self.assertEqual(self.lookup(max_alt=2500).text, EMPTY)

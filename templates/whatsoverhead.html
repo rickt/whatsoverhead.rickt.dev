@@ -196,6 +196,7 @@
     </footer>
     <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.min.js"></script>
+    <script src="/static/aircraft.js"></script>
     <script>
         const body = document.body
         const themeSwitcher = document.getElementById('themeSwitcher')
@@ -240,6 +241,20 @@
             p.className = isError ? 'error' : 'success'
             p.style.margin = '0'
             resultDiv.appendChild(p)
+            return p
+        }
+        function displayAircraft(data) {
+            const p = displayMessage(data.message)
+            if (!data.icao) return
+            const flight = data.flight && data.flight !== 'N/A' ? data.flight : ''
+            const link = aircraftLink(flight || 'View aircraft', data.icao)
+            const start = flight ? data.message.indexOf(flight) : -1
+            if (start >= 0) {
+                p.replaceChildren(data.message.slice(0, start), link, data.message.slice(start + flight.length))
+            } else {
+                // Just Passed may expand the callsign for speech, e.g. United flight 98.
+                p.append(' ', link)
+            }
         }
         function showLoading(message = 'Requesting location...') {
             resultDiv.innerHTML = `
@@ -256,7 +271,8 @@
                 lat: lat,
                 lon: lon,
                 dist: 5,
-                format: "text"
+                format: "json",
+                include_icao: true
             })
             if (heard) params.set('mode', 'heard')
             const url = `${API_BASE}/nearest_plane?${params.toString()}`
@@ -267,11 +283,11 @@
                             throw new Error(errText || 'unknown error occurred.')
                         })
                     }
-                    return response.text()
+                    return response.json()
                 })
                 .then(data => {
-                    if (data) {
-                        displayMessage(data, false)
+                    if (data?.message) {
+                        displayAircraft(data)
                         const mapUrl = `https://globe.adsbexchange.com/?lat=${lat}&lon=${lon}&zoom=12.5`
                         const link = document.createElement('a')
                         link.href = mapUrl

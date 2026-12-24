@@ -48,6 +48,7 @@ class DepartureTest(unittest.TestCase):
         rows, history = departures.detect([dal], self.ends["KLAX"], 0, {}, 1000)
         self.assertEqual(rows[0]["status"], "possible")
         self.assertIsNone(rows[0]["vertical_rate_fpm"])
+        self.assertIsNone(rows[0]["icao"])
         self.assertFalse(history)
         rows, _ = departures.detect([dict(dal, geom_rate=1100)], self.ends["KLAX"], 0, {}, 1000)
         self.assertEqual(rows[0]["status"], "detected")
@@ -103,12 +104,14 @@ class TrafficTest(ShortcutTest):
         self.runway = next(r for r in landing.load_runways(("KLAX",))["KLAX"] if r.name == "24L")
 
     def test_shared_fields_history_and_legacy(self):
-        self.snapshot.return_value = {"aircraft": [outbound(self.runway), inbound(self.runway, flight="AFR41")]}
+        self.snapshot.return_value = {"aircraft": [outbound(self.runway), inbound(self.runway, flight="AFR41", hex="781DD7")]}
         url = "/cached?code=lax"
         dep = self.client.get(url + "&mode=departures").json()
         arr = self.client.get(url + "&mode=landing").json()
         self.assertEqual(dep.keys(), arr.keys())
         self.assertEqual(dep["results"][0].keys(), arr["results"][0].keys())
+        self.assertEqual(dep["results"][0]["icao"], "aabcde")
+        self.assertEqual(arr["results"][0]["icao"], "781dd7")
         self.assertFalse(dep["recent"])
         self.assertEqual(arr["results"][0]["distance_reference"], "threshold")
         self.assertEqual(dep["results"][0]["vertical_rate_fpm"], 1500)

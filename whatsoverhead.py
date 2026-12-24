@@ -12,7 +12,7 @@ from cachetools import TTLCache
 import heard
 import landing
 import departures
-from tracks import MAX_POSITION_AGE_S, snapshot_age
+from tracks import MAX_POSITION_AGE_S, aircraft_icao, snapshot_age
 from math import radians, cos, sin, asin, sqrt, atan2, degrees
 import os
 import json
@@ -1168,7 +1168,7 @@ def poll_cache(request: Request):
     }
 
 
-def heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output):
+def heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output, include_icao):
     match = heard.find_heard(
         data["aircraft"], lat, lon, snapshot_age_s=snapshot_age(data, time.time()),
         radius_km=dist, elevation_ft=elevation_ft, max_alt=max_alt, movement=movement,
@@ -1181,6 +1181,7 @@ def heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output
 
     ac = match.aircraft
     return {
+        **({"icao": aircraft_icao(ac)} if include_icao else {}),
         "flight": str(ac.get("flight") or "").strip() or "N/A",
         "desc": ac.get("desc") or ac.get("t") or "Unknown aircraft",
         "alt_baro": str(ac["alt_baro"]) if ac.get("alt_baro") is not None else None,
@@ -1209,6 +1210,7 @@ def nearest_plane(
     format: Optional[str] = "text",
     mode: Optional[str] = None,
     elevation_ft: float = 0,
+    include_icao: bool = False,
 ):
 
     if dist is None:
@@ -1236,7 +1238,7 @@ def nearest_plane(
             return Response("I couldn't get flight data right now. Please try again.", media_type="text/plain")
         raise
     if use_heard:
-        return heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output)
+        return heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output, include_icao)
 
     aircraft_list = data.get('aircraft', [])
     if siri:
@@ -1276,7 +1278,9 @@ def nearest_plane(
     if format.lower() == "text":
         return Response(content=payload["message"] + "\n", media_type="text/plain")
 
-    # return fancy
-    return AircraftResponse(**payload)
+    result = AircraftResponse(**payload)
+    if include_icao:
+        return {**result.model_dump(), "icao": aircraft_icao(nearest_aircraft)}
+    return result
 
 # EOF

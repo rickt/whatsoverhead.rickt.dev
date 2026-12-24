@@ -1,9 +1,21 @@
 """Position and velocity from a single ADS-B snapshot."""
+import re
 from dataclasses import dataclass
 from math import cos, isfinite, radians, sin
 
 
 MAX_POSITION_AGE_S = 15
+
+
+def aircraft_icao(ac):
+    """Use only the aircraft address. A leading ~ marks a non-ICAO address."""
+    address = ac.get("hex")
+    if not isinstance(address, str):
+        return None
+    address = address.strip().lower()
+    if address in ("000000", "ffffff") or not re.fullmatch(r"[0-9a-f]{6}", address):
+        return None
+    return address
 
 
 def number(value):

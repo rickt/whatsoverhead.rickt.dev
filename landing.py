@@ -5,7 +5,7 @@ from functools import lru_cache
 from math import atan2, ceil, cos, degrees, hypot, radians, sin
 from pathlib import Path
 
-from tracks import read_track
+from tracks import aircraft_icao, read_track
 
 
 APPROACH_M = 12000
@@ -108,6 +108,7 @@ def approaches(aircraft, runways, snapshot_age_s):
 
 def flight_row(ac, track, runway, distance_m, reference, status="detected"):
     return {
+        "icao": aircraft_icao(ac),
         "flight": str(ac.get("flight") or "").strip() or ac.get("r") or "Unknown flight",
         "desc": ac.get("desc") or ac.get("t") or "Unknown aircraft",
         "runway": runway,
