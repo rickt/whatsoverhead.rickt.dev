@@ -55,15 +55,35 @@ For a match, JSON includes `closest_distance_km`, `seconds_since_pass` and
 
 ## Airport pages
 
-Open `/static/takingoff/airport.html?code=lax` and select **Landing**.
-Use `/cached?code=lax&mode=landing` for JSON. Omit `mode` for the original departures.
-Both views use the same airport poll and Firestore document.
+Open `/static/takingoff/airport.html?code=lax`. Select **Taking Off** or **Landing**.
+Both tabs use one aircraft snapshot per airport. A visible page checks for new data.
+The service uses [OurAirports runway data](https://ourairports.com/data/) in
+`data/runways.csv`. Run `python data/gencoords.py` to see each runway direction,
+length and search radius. The service calculates the runway axis from both ends.
+The first group in each airport's `views` list is the primary view for older clients.
 
-The poller checks for descending aircraft within 12 km of a runway threshold.
-It estimates the runway from position, track and height. A match indicates an
-approach. It cannot confirm touchdown. The first poll after installation adds
-the landing data. The endpoint returns HTTP 404 until this data is available.
-After two minutes it hides old results and sets `stale` to `true`.
+Use `/cached?code=lax&mode=departures` or `/cached?code=lax&mode=landing` for JSON.
+Omit `mode` for the original response with a message for each visible view.
+Both modes give the same fields in `results`.
+
+* `flight`, `desc`, `runway` and `status` identify the flight, aircraft type,
+  estimated runway and detection status.
+* `distance_km` is the distance along the runway axis. `distance_reference` is
+  `threshold` for an approach, or `before_end` or `past_end` for a departure.
+* `altitude_ft`, `speed_knots`, `track_deg` and `vertical_rate_fpm` give the flight
+  data. A positive rate indicates a climb. A null rate indicates missing data.
+
+A green departure requires alignment and a climb of at least 250 ft/min.
+The service checks aircraft over the runway and up to 10 km past its end.
+Amber indicates a possible departure with weaker alignment or climb data.
+The `recent` list holds up to five detected departures from the last five minutes.
+The list excludes current flights. `lastSeenAt` is the observation time in Unix
+seconds. It does not give the time of liftoff.
+
+The service checks for descending aircraft within 12 km of the landing threshold.
+An approach cannot confirm touchdown. Both modes hide current results after
+two minutes and set `stale` to `true`. The endpoint returns HTTP 404 until the
+first poll supplies the data.
 
 ## API endpoints
 * render web page
@@ -132,9 +152,10 @@ After two minutes it hides old results and sets `stale` to `true`.
 ## Development service
 
 Use the dev Cloud Run URL for both the site and the API.
-Dev fetches an airport snapshot on request and keeps it in memory for 60 seconds.
+Dev fetches an airport snapshot on request and reuses it for 30 seconds.
 The two tabs share this snapshot. Dev disables `/poll` and does not use Firestore.
-The service can scale to zero when idle.
+Dev records departures only when a request gets new data. The history resets
+when the instance stops.
 
 ## Local tests
 

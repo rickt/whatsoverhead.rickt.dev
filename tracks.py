@@ -32,6 +32,7 @@ class Track:
     heading: float
     rate_ft_min: float
     age_s: float
+    has_rate: bool
 
     def offset(self, lat, lon):
         """East and north in metres, projected to the time of the request."""
@@ -59,5 +60,5 @@ def read_track(ac, snapshot_age_s):
         return None
     rate = number(ac.get("geom_rate"))
     if rate is None:
-        rate = number(ac.get("baro_rate")) or 0
-    return Track(lat, lon, altitude, gs * 1852 / 3600, heading, rate, age)
+        rate = number(ac.get("baro_rate"))
+    return Track(lat, lon, altitude, gs * 1852 / 3600, heading, rate or 0, age, rate is not None)

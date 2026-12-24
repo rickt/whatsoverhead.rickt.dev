@@ -10,6 +10,7 @@ on:
       - heard.py
       - tracks.py
       - landing.py
+      - departures.py
       - config/airports.json
       - data/runways.csv
       - static/takingoff/*.html

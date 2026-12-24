@@ -11,6 +11,7 @@ from threading import Lock
 from cachetools import TTLCache
 import heard
 import landing
+import departures
 from tracks import MAX_POSITION_AGE_S, snapshot_age
 from math import radians, cos, sin, asin, sqrt, atan2, degrees
 import os
@@ -57,7 +58,7 @@ AIRPORTS_CONFIG_PATH = os.getenv("AIRPORTS_CONFIG_PATH", "config/airports.json")
 POLL_SHARED_SECRET = os.getenv("POLL_SHARED_SECRET")
 POLL_SECRET_NAME = os.getenv("POLL_SECRET_NAME")
 AIRPORT_KEY_RE = re.compile(r"^[a-z0-9_-]+$")
-VIEW_STATS_VERSION = 2
+VIEW_STATS_VERSION = 3
 
 #
 # app
@@ -359,45 +360,9 @@ def load_airports_config() -> Dict[str, Any]:
     return data
 
 
-def _to_float(value: Any, field_name: str, airport_key: str) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"Invalid {field_name} for airport '{airport_key}': {value!r}")
-
-
-def _normalize_track_degrees(value: Any, field_name: str, airport_key: str) -> float:
-    raw = _to_float(value, field_name, airport_key)
-    return raw % 360.0
-
-
 def _angular_diff_degrees(a: float, b: float) -> float:
     diff = abs((a - b) % 360.0)
     return min(diff, 360.0 - diff)
-
-
-def resolve_airport_fetch_config(airport_key: str, airport_cfg: Dict[str, Any]) -> Tuple[float, float, float]:
-    views = airport_cfg.get("views")
-    if not isinstance(views, dict) or not views:
-        raise ValueError(f"Airport '{airport_key}' has no configured views.")
-
-    first_view_cfg = next(iter(views.values()))
-    if not isinstance(first_view_cfg, dict):
-        raise ValueError(f"Airport '{airport_key}' has invalid first view config.")
-
-    fetch_cfg = airport_cfg.get("fetch") or {}
-    if not isinstance(fetch_cfg, dict):
-        raise ValueError(f"Airport '{airport_key}' has invalid fetch config.")
-
-    fetch_lat = fetch_cfg.get("lat", first_view_cfg.get("lat"))
-    fetch_lon = fetch_cfg.get("lon", first_view_cfg.get("lon"))
-    fetch_dist_km = fetch_cfg.get("dist_km", 15)
-
-    lat = _to_float(fetch_lat, "fetch.lat", airport_key)
-    lon = _to_float(fetch_lon, "fetch.lon", airport_key)
-    dist_km = _to_float(fetch_dist_km, "fetch.dist_km", airport_key)
-
-    return lat, lon, dist_km
 
 
 def build_empty_aircraft_payload(message: str) -> Dict[str, Any]:
@@ -523,101 +488,25 @@ def validate_poll_secret(request: Request):
         raise HTTPException(status_code=401, detail="Unauthorized poll request.")
 
 
-def build_cached_results_for_airport(
-    airport_key: str, airport_cfg: Dict[str, Any], aircraft_list: List[Dict[str, Any]]
-) -> List[Dict[str, Any]]:
-    views = airport_cfg.get("views")
-    if not isinstance(views, dict) or not views:
-        raise ValueError(f"Airport '{airport_key}' has no configured views.")
-
-    results: List[Dict[str, Any]] = []
-    for view_name, view_cfg in views.items():
-        if not isinstance(view_cfg, dict):
-            raise ValueError(f"Airport '{airport_key}' view '{view_name}' is invalid.")
-
-        lat = _to_float(view_cfg.get("lat"), f"views.{view_name}.lat", airport_key)
-        lon = _to_float(view_cfg.get("lon"), f"views.{view_name}.lon", airport_key)
-        dist_km = _to_float(view_cfg.get("dist", 3.5), f"views.{view_name}.dist", airport_key)
-        map_zoom = _to_float(view_cfg.get("mapZoom", 12.5), f"views.{view_name}.mapZoom", airport_key)
-
-        max_alt_value = view_cfg.get("max_alt", 8500)
-        movement_value = view_cfg.get("movement", "receding")
-        expected_track_value = view_cfg.get("expected_track")
-        track_tolerance_value = view_cfg.get("track_tolerance", 35)
-
-        max_alt: Optional[float] = None
-        if max_alt_value is not None:
-            max_alt = _to_float(max_alt_value, f"views.{view_name}.max_alt", airport_key)
-
-        expected_track: Optional[float] = None
-        if expected_track_value is not None:
-            expected_track = _normalize_track_degrees(
-                expected_track_value, f"views.{view_name}.expected_track", airport_key
+def build_cached_results_for_airport(views, rows, lat, lon):
+    """Keep the original view-based response for clients that omit mode."""
+    results = []
+    for view, names in views.items():
+        flights = [row for row in rows if row["runway"] in names]
+        messages = []
+        for row in flights:
+            label = "Departure" if row["status"] == "detected" else "Possible departure"
+            messages.append(
+                f"{label} on runway {row['runway']}: {row['flight']} ({row['desc']}) "
+                f"at {row['altitude_ft']:,} ft, {row['speed_knots']} knots."
             )
-
-        track_tolerance: Optional[float] = None
-        if expected_track is not None:
-            track_tolerance = _to_float(
-                track_tolerance_value, f"views.{view_name}.track_tolerance", airport_key
-            )
-
-        movement = None if movement_value is None else str(movement_value)
-
-        nearest_aircraft, distance_km = find_nearest_aircraft(
-            aircraft_list,
-            lat,
-            lon,
-            max_alt=max_alt,
-            movement=movement,
-            max_distance_km=dist_km,
-            expected_track=expected_track,
-            track_tolerance=track_tolerance,
-        )
-
-        is_primary = bool(view_cfg.get("primary", view_name == "departures"))
-        strict_match = nearest_aircraft is not None
-        is_active = strict_match
-
-        if strict_match:
-            payload = build_aircraft_payload(nearest_aircraft, lat, lon, distance_km)
-            message = payload["message"]
-        elif is_primary:
-            # Fallback: if no runway-aligned match, still show closest plausible departure nearby.
-            # This avoids blank panels while keeping strict matching as the primary signal.
-            fallback_nearest, fallback_distance_km = find_nearest_aircraft(
-                aircraft_list,
-                lat,
-                lon,
-                max_alt=max_alt,
-                movement=movement,
-                max_distance_km=max(dist_km, 7.5),
-                expected_track=None,
-                track_tolerance=None,
-            )
-            if fallback_nearest is not None:
-                fallback_payload = build_aircraft_payload(fallback_nearest, lat, lon, fallback_distance_km)
-                message = (
-                    "No runway-aligned departure found.\n\n"
-                    f"Closest departing aircraft: {fallback_payload['message']}"
-                )
-            else:
-                message = "No aircraft found within the specified radius."
-        else:
-            message = "No runway-aligned departure found."
-
-        results.append(
-            {
-                "view": view_name,
-                "label": view_cfg.get("label", view_name),
-                "message": message,
-                "lat": lat,
-                "lon": lon,
-                "mapZoom": map_zoom,
-                "primary": is_primary,
-                "active": is_active,
-            }
-        )
-
+        results.append({
+            "view": view, "label": f"Departures (RWY {'/'.join(names)})",
+            "message": "\n".join(messages) or "No departures detected.",
+            "lat": lat, "lon": lon, "mapZoom": 11,
+            "primary": not results, "active": any(r["status"] == "detected" for r in flights),
+            "possible": any(r["status"] == "possible" for r in flights),
+        })
     return results
 
 
@@ -666,7 +555,7 @@ def filter_cached_results_for_recency(cached_doc: Dict[str, Any]) -> Dict[str, A
         active = bool(result.get("active"))
         seen_recently = last_positive_at is not None and last_positive_at >= cutoff_epoch
 
-        if primary or active or seen_recently:
+        if primary or active or seen_recently or result.get("possible"):
             filtered.append(
                 {
                     "view": view_name,
@@ -923,13 +812,20 @@ def list_airports():
 
 def build_airport_document(airport_key, airport_cfg, existing_doc, provider_data,
                            provider_ms, run_id, ends):
-    fetch_lat, fetch_lon, fetch_dist_km = resolve_airport_fetch_config(airport_key, airport_cfg)
-    aircraft_list = provider_data.get("aircraft", []) if isinstance(provider_data, dict) else []
-    if not isinstance(aircraft_list, list):
-        aircraft_list = []
+    fetch_lat, fetch_lon, fetch_dist_nm = landing.coverage(ends)
+    if not isinstance(provider_data, dict) or not isinstance(provider_data.get("aircraft"), list):
+        raise HTTPException(status_code=502, detail="Invalid aircraft data.")
+    aircraft_list = provider_data["aircraft"]
+    now = time.time()
+    age = snapshot_age(provider_data, now)
+    if age > MAX_POSITION_AGE_S:
+        raise HTTPException(status_code=502, detail="Aircraft data is out of date.")
 
-    results = build_cached_results_for_airport(airport_key, airport_cfg, aircraft_list)
-    now_epoch = int(utc_now().timestamp())
+    now_epoch = int(now)
+    rows, history = departures.detect(
+        aircraft_list, ends, age, existing_doc.get("departureHistory", {}), now_epoch
+    )
+    results = build_cached_results_for_airport(airport_cfg["views"], rows, fetch_lat, fetch_lon)
     prev_meta = existing_doc.get("meta") if isinstance(existing_doc.get("meta"), dict) else {}
     prev_stats_version = _coerce_int(prev_meta.get("view_stats_version"))
     prev_stats_raw = (
@@ -964,10 +860,14 @@ def build_airport_document(airport_key, airport_cfg, existing_doc, provider_data
         "updatedAt": now_epoch,
         "provider": "adsb.fi",
         "results": results,
+        "landing": landing.approaches(aircraft_list, ends, age),
+        "departures": rows,
+        "departureHistory": history,
         "meta": {
             "fetch_lat": fetch_lat,
             "fetch_lon": fetch_lon,
-            "fetch_dist_km": fetch_dist_km,
+            "fetch_dist_nm": fetch_dist_nm,
+            "fetch_dist_km": fetch_dist_nm * 1.852,
             "aircraft_count": len(aircraft_list),
             "poll_run_id": run_id,
             "provider_call_ms": provider_ms,
@@ -976,33 +876,30 @@ def build_airport_document(airport_key, airport_cfg, existing_doc, provider_data
         },
     }
 
-    if ends and isinstance(provider_data, dict) and isinstance(provider_data.get("aircraft"), list):
-        age = snapshot_age(provider_data, time.time())
-        if age <= MAX_POSITION_AGE_S:
-            cache_doc["landing"] = landing.approaches(aircraft_list, ends, age)
-
     return cache_doc
 
 
 # Dev has no scheduler. Load only the requested airport and share its result
 # across both tabs. Never read or update production Firestore from this path.
-_dev_airports = TTLCache(maxsize=64, ttl=60)
+_dev_airports = TTLCache(maxsize=64, ttl=departures.HISTORY_SECONDS + 60)
 _dev_airport_lock = Lock()
 
 
 def dev_airport_document(airport_key):
     with _dev_airport_lock:
-        if airport_key not in _dev_airports:
+        existing = _dev_airports.get(airport_key, {})
+        if time.time() - existing.get("updatedAt", 0) >= 30:
             airports = load_airports_config()
             if airport_key not in airports:
                 raise HTTPException(status_code=404, detail="Unknown airport.")
             cfg = airports[airport_key]
             runways = landing.load_runways(tuple(a.get("icao") for a in airports.values()))
             start = time.monotonic()
-            data = get_aircraft_data(*resolve_airport_fetch_config(airport_key, cfg))
+            ends = runways[cfg["icao"]]
+            data = get_aircraft_data(*landing.coverage(ends))
             elapsed_ms = int((time.monotonic() - start) * 1000)
             _dev_airports[airport_key] = build_airport_document(
-                airport_key, cfg, {}, data, elapsed_ms, "dev", runways.get(cfg.get("icao"))
+                airport_key, cfg, existing, data, elapsed_ms, "dev", ends
             )
         return _dev_airports[airport_key].copy()
 
@@ -1031,7 +928,7 @@ def firestore_airport_document(airport_key):
 
 
 @app.get("/cached")
-def get_cached_airport(code: str, response: Response, mode: str = "departures"):
+def get_cached_airport(code: str, response: Response, mode: str = "", view: str = ""):
     airport_key = (code or "").strip().lower()
     if not airport_key or not AIRPORT_KEY_RE.match(airport_key):
         raise HTTPException(status_code=400, detail="Missing or invalid code.")
@@ -1041,22 +938,37 @@ def get_cached_airport(code: str, response: Response, mode: str = "departures"):
     else:
         cached_doc = firestore_airport_document(airport_key)
     response.headers["Cache-Control"] = "public, max-age=5"
-    approaches = cached_doc.pop("landing", None)
-    if mode.lower() == "landing":
-        if approaches is None:
-            raise HTTPException(status_code=404, detail="Approach data is not available yet.")
-        updated = cached_doc["updatedAt"]
-        stale = time.time() - updated > 120
-        title = cached_doc.get("title") or f"What's Taking Off at {cached_doc['code']}?"
-        meta = cached_doc.get("meta") or {}
-        return {
-            "airportKey": airport_key, "code": cached_doc["code"],
-            "title": title.replace("Taking Off", "Landing", 1),
-            "lat": meta.get("fetch_lat"), "lon": meta.get("fetch_lon"),
-            "updatedAt": updated, "provider": cached_doc["provider"],
-            "stale": stale, "results": [] if stale else approaches,
-        }
-    return filter_cached_results_for_recency(cached_doc)
+    mode = mode.lower()
+    history = cached_doc.pop("departureHistory", {})
+    rows = {name: cached_doc.pop(name, None) for name in ("landing", "departures")}
+    if mode not in rows:
+        return filter_cached_results_for_recency(cached_doc)
+    if rows[mode] is None:
+        raise HTTPException(status_code=404, detail="Airport data is not available yet.")
+
+    now = time.time()
+    updated = cached_doc["updatedAt"]
+    stale = now - updated > 120
+    title = cached_doc.get("title") or f"What's Taking Off at {cached_doc['code']}?"
+    results = rows[mode]
+    recent = []
+    if mode == "landing":
+        title = title.replace("Taking Off", "Landing", 1)
+    else:
+        recent = departures.recent(history, now)
+        if view:
+            names = load_airports_config()[airport_key]["views"].get(view.lower())
+            if not names:
+                raise HTTPException(status_code=400, detail="Unknown airport view.")
+            results = [r for r in results if r["runway"] in names]
+            recent = [r for r in recent if r["runway"] in names]
+    meta = cached_doc.get("meta") or {}
+    return {
+        "airportKey": airport_key, "code": cached_doc["code"], "title": title,
+        "lat": meta.get("fetch_lat"), "lon": meta.get("fetch_lon"),
+        "updatedAt": updated, "provider": cached_doc["provider"],
+        "stale": stale, "results": [] if stale else results, "recent": recent,
+    }
 
 
 @app.post("/poll")
@@ -1150,7 +1062,8 @@ def poll_cache(request: Request):
 
             did_provider_call = False
             try:
-                fetch_lat, fetch_lon, fetch_dist_km = resolve_airport_fetch_config(airport_key, airport_cfg)
+                ends = runways[airport_cfg["icao"]]
+                fetch = landing.coverage(ends)
 
                 existing_doc: Dict[str, Any] = {}
                 try:
@@ -1171,12 +1084,12 @@ def poll_cache(request: Request):
                 provider_t0 = time.time()
                 did_provider_call = True
                 provider_calls += 1
-                provider_data = get_aircraft_data(fetch_lat, fetch_lon, fetch_dist_km)
+                provider_data = get_aircraft_data(*fetch)
                 provider_ms = int((time.time() - provider_t0) * 1000)
 
                 cache_doc = build_airport_document(
                     airport_key, airport_cfg, existing_doc, provider_data, provider_ms,
-                    run_id, runways.get(airport_cfg.get("icao")),
+                    run_id, ends,
                 )
 
                 client.collection(FIRESTORE_COLLECTION).document(airport_key).set(cache_doc)
