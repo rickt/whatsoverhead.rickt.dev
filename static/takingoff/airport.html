@@ -229,13 +229,14 @@
         @media (max-width: 680px) {
             .flight { grid-template-columns: 1fr 1fr; }
             .flight .position { grid-column: 2; }
-            .flight .motion { grid-area: auto / 1 / auto / -1; text-align: left; }
-            .motion small { display: inline; white-space: nowrap; }
-            .motion small + small::before { content: ' · '; }
-        }
-        @media (max-width: 370px) {
-            .motion small { display: block; }
-            .motion small + small::before { content: none; }
+            .flight .motion {
+                grid-area: auto / 1 / auto / -1;
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: space-between;
+                column-gap: 8px;
+                white-space: nowrap;
+            }
         }
     </style>
 
