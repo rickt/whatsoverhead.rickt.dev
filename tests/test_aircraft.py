@@ -10,6 +10,8 @@ class AircraftDetailsTest(unittest.TestCase):
         self.assertTrue(all(re.fullmatch("[A-Z]{3}", key) and name for key, name in AIRLINES.items()))
         for callsign, name in [(" ual98 ", "United Airlines"), ("BEL5MA", "Brussels Airlines"),
                                ("CSG2514", "China Southern Cargo"), ("JAL670", "Japan Airlines"),
+                               ("AUR601A", "Aurigny"), ("MGL502", "MIAT Mongolian Airlines"),
+                               ("VRE177", "Air Côte d’Ivoire"),
                                ("BAW819K", "British Airways"), ("AFR24ZY", "Air France")]:
             with self.subTest(callsign=callsign):
                 row = aircraft_details(dict(flight=callsign, year="2017", ownOp="A TRUSTEE"))
