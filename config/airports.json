@@ -1,6 +1,7 @@
 {
   "lax": {
     "code": "LAX",
+    "icao": "KLAX",
     "title": "What's Taking Off at LAX?",
     "fetch": {
       "dist_km": 15
@@ -29,6 +30,7 @@
   },
   "jfk": {
     "code": "JFK",
+    "icao": "KJFK",
     "title": "What's Taking Off at JFK?",
     "fetch": {
       "dist_km": 15
@@ -66,6 +68,7 @@
   },
   "lga": {
     "code": "LGA",
+    "icao": "KLGA",
     "title": "What's Taking Off at LaGuardia (LGA)?",
     "fetch": {
       "dist_km": 15
@@ -94,6 +97,7 @@
   },
   "lhr": {
     "code": "LHR",
+    "icao": "EGLL",
     "title": "What's Taking Off at Heathrow (LHR)?",
     "fetch": {
       "dist_km": 15
@@ -122,6 +126,7 @@
   },
   "lgw": {
     "code": "LGW",
+    "icao": "EGKK",
     "title": "What's Taking Off at Gatwick (LGW)?",
     "fetch": {
       "dist_km": 15
@@ -150,6 +155,7 @@
   },
   "cdg": {
     "code": "CDG",
+    "icao": "LFPG",
     "title": "What's Taking Off at Paris CDG (CDG)?",
     "fetch": {
       "dist_km": 15
@@ -178,6 +184,7 @@
   },
   "hnd": {
     "code": "HND",
+    "icao": "RJTT",
     "title": "What's Taking Off at Haneda (HND)?",
     "fetch": {
       "dist_km": 15
@@ -206,6 +213,7 @@
   },
   "nrt": {
     "code": "NRT",
+    "icao": "RJAA",
     "title": "What's Taking Off at Narita (NRT)?",
     "fetch": {
       "dist_km": 15

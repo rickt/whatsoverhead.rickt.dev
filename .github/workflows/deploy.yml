@@ -7,6 +7,12 @@ on:
       - dev
     paths:
       - whatsoverhead.py
+      - heard.py
+      - tracks.py
+      - landing.py
+      - config/airports.json
+      - data/runways.csv
+      - static/takingoff/*.html
       - .env
       - .env-dev
       - .github/workflows/deploy.yml

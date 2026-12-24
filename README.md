@@ -21,6 +21,50 @@ uses the free [adsb.fi](https://adsb.fi) [ADS-B API](https://github.com/adsbfi/o
 2. use as an API
 * `/nearest_plane` URL takes parameters and returns JSON or text as you prefer
 
+## Just Passed and Siri
+
+Select **What did I just hear?** on the home page to identify a recent flight.
+**Find Nearest Aircraft** still selects the closest aircraft by horizontal distance.
+
+Existing iOS Shortcuts can keep their URLs. To use Just Passed, append
+`&format=siri` after the Longitude variable in the `/nearest_plane` URL.
+Keep the `/health` request, location actions and **Speak Contents of URL** action as they are.
+Use the Latitude and Longitude variables in place of the braces below.
+
+```text
+https://api.whatsoverhead.rickt.dev/nearest_plane?lat={Latitude}&lon={Longitude}&format=siri
+```
+
+Siri gets short, plain text. If the provider fails, Siri gets a spoken error message
+with HTTP 200 so the Shortcut can read it. Use `&mode=nearest&format=siri` to
+hear the closest aircraft instead.
+
+For other clients, use `mode=heard` with `format=text` or `format=json`.
+The server gets one snapshot within 17 nautical miles. It projects each
+aircraft along its current track for up to 90 seconds into the past.
+The estimate uses ground speed, vertical rate, position age and a sound speed of 343 m/s.
+It favors sound that reached you about 10 seconds before the request.
+It can also report a nearby aircraft that is overhead now or approaching.
+Turns, weather and changes in speed can affect the result.
+
+In this mode, `dist` limits the horizontal distance at closest approach in km
+(default 5, maximum 30). Set `elevation_ft` to your elevation above sea level
+in feet if known. The default is sea level.
+For a match, JSON includes `closest_distance_km`, `seconds_since_pass` and
+`seconds_since_sound`. Negative times indicate a future event.
+
+## Airport pages
+
+Open `/static/takingoff/airport.html?code=lax` and select **Landing**.
+Use `/cached?code=lax&mode=landing` for JSON. Omit `mode` for the original departures.
+Both views use the same airport poll and Firestore document.
+
+The poller checks for descending aircraft within 12 km of a runway threshold.
+It estimates the runway from position, track and height. A match indicates an
+approach. It cannot confirm touchdown. The first poll after installation adds
+the landing data. The endpoint returns HTTP 404 until this data is available.
+After two minutes it hides old results and sets `stale` to `true`.
+
 ## API endpoints
 * render web page
   * **GET** `/`
@@ -53,7 +97,8 @@ uses the free [adsb.fi](https://adsb.fi) [ADS-B API](https://github.com/adsbfi/o
           | dist   | float  | 5.0     | Search radius in kilometers.          |
           | max_alt| float  | None    | Max altitude in feet (optional).      |
           | movement| string| None    | Filter: 'receding' or 'approaching'.  |
-          | format | string | json    | Response format (json or text).       |
+          | format | string | text    | Response format (text, json or siri). |
+          | mode   | string | nearest | Use heard or nearest. Siri defaults to heard. |
        ```
       * responses:
         * text:
@@ -83,6 +128,23 @@ uses the free [adsb.fi](https://adsb.fi) [ADS-B API](https://github.com/adsbfi/o
              "detail": "Error fetching data from ads-b API: Timeout occurred."
           }
           ```
+
+## Development service
+
+Use the dev Cloud Run URL for both the site and the API.
+Dev fetches an airport snapshot on request and keeps it in memory for 60 seconds.
+The two tabs share this snapshot. Dev disables `/poll` and does not use Firestore.
+The service can scale to zero when idle.
+
+## Local tests
+
+Run these commands in a virtual environment from the repository root.
+The tests use simulated provider responses and Firestore documents.
+
+```sh
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s tests
+```
 
 ## notes
 * the github [workflow](https://github.com/rickt/whatsoverhead/tree/main/.github/workflows) has separate deploy logic for commits to dev or main

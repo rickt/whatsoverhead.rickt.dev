@@ -7,6 +7,11 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from typing import Optional, Any, Dict, List, Tuple
 import requests
+from threading import Lock
+from cachetools import TTLCache
+import heard
+import landing
+from tracks import MAX_POSITION_AGE_S, snapshot_age
 from math import radians, cos, sin, asin, sqrt, atan2, degrees
 import os
 import json
@@ -152,7 +157,7 @@ class AircraftRequest(BaseModel):
 class AircraftResponse(BaseModel):
     flight: str
     desc: str
-    alt_baro: Optional[str] = None
+    alt_baro: Optional[str] = Field(default=None, coerce_numbers_to_str=True)
     alt_geom: Optional[int] = None
     gs: Optional[int] = None
     track: Optional[int] = None
@@ -823,7 +828,18 @@ def find_nearest_aircraft(
 
     return nearest, min_distance
 
+_dev_provider_lock = Lock()
+_dev_next_request = 0.0
+
+
 def get_aircraft_data(lat: float, lon: float, dist: float):
+    global _dev_next_request
+    if DEV == "True":
+        # The dev service runs a single process. Space out interactive and
+        # airport lookups together, including failed requests.
+        with _dev_provider_lock:
+            time.sleep(max(0, _dev_next_request - time.monotonic()))
+            _dev_next_request = time.monotonic() + POLL_SLEEP_MS / 1000
     # set the external ads-b api url
     url = f"{ADSB_API}/lat/{lat}/lon/{lon}/dist/{dist}"
 
@@ -861,11 +877,9 @@ def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
 @app.get("/")
 @app.get("/index.html")
 def render_whatsoverhead(request: Request):
-    # return different HTML if dev or prod (!dev)
-    if DEV == "True":
-        return templates.TemplateResponse("whatsoverhead_dev.html", {"request": request})
-    else:
-        return templates.TemplateResponse("whatsoverhead.html", {"request": request})
+    return templates.TemplateResponse(
+        request=request, name="whatsoverhead_dev.html" if DEV == "True" else "whatsoverhead.html"
+    )
 
 # healthcheck
 @app.get("/health")
@@ -907,12 +921,93 @@ def list_airports():
     return {"airports": items, "count": len(items)}
 
 
-@app.get("/cached")
-def get_cached_airport(code: str, response: Response):
-    airport_key = (code or "").strip().lower()
-    if not airport_key or not AIRPORT_KEY_RE.match(airport_key):
-        raise HTTPException(status_code=400, detail="Missing or invalid code.")
+def build_airport_document(airport_key, airport_cfg, existing_doc, provider_data,
+                           provider_ms, run_id, ends):
+    fetch_lat, fetch_lon, fetch_dist_km = resolve_airport_fetch_config(airport_key, airport_cfg)
+    aircraft_list = provider_data.get("aircraft", []) if isinstance(provider_data, dict) else []
+    if not isinstance(aircraft_list, list):
+        aircraft_list = []
 
+    results = build_cached_results_for_airport(airport_key, airport_cfg, aircraft_list)
+    now_epoch = int(utc_now().timestamp())
+    prev_meta = existing_doc.get("meta") if isinstance(existing_doc.get("meta"), dict) else {}
+    prev_stats_version = _coerce_int(prev_meta.get("view_stats_version"))
+    prev_stats_raw = (
+        prev_meta.get("view_stats")
+        if prev_stats_version == VIEW_STATS_VERSION and isinstance(prev_meta.get("view_stats"), dict)
+        else {}
+    )
+    view_stats: Dict[str, Dict[str, Any]] = {}
+
+    for result in results:
+        view_name = str(result.get("view", "")).strip()
+        if not view_name:
+            continue
+
+        prev_stat = prev_stats_raw.get(view_name)
+        if not isinstance(prev_stat, dict):
+            prev_stat = {}
+
+        last_positive_at = _coerce_int(prev_stat.get("lastPositiveAt"))
+        if bool(result.get("active")):
+            last_positive_at = now_epoch
+
+        view_stats[view_name] = {
+            "lastPositiveAt": last_positive_at,
+            "primary": bool(result.get("primary", False)),
+        }
+
+    cache_doc = {
+        "airportKey": airport_key,
+        "code": airport_cfg.get("code", airport_key.upper()),
+        "title": airport_cfg.get("title", f"What's Taking Off at {airport_key.upper()}?"),
+        "updatedAt": now_epoch,
+        "provider": "adsb.fi",
+        "results": results,
+        "meta": {
+            "fetch_lat": fetch_lat,
+            "fetch_lon": fetch_lon,
+            "fetch_dist_km": fetch_dist_km,
+            "aircraft_count": len(aircraft_list),
+            "poll_run_id": run_id,
+            "provider_call_ms": provider_ms,
+            "view_stats": view_stats,
+            "view_stats_version": VIEW_STATS_VERSION,
+        },
+    }
+
+    if ends and isinstance(provider_data, dict) and isinstance(provider_data.get("aircraft"), list):
+        age = snapshot_age(provider_data, time.time())
+        if age <= MAX_POSITION_AGE_S:
+            cache_doc["landing"] = landing.approaches(aircraft_list, ends, age)
+
+    return cache_doc
+
+
+# Dev has no scheduler. Load only the requested airport and share its result
+# across both tabs. Never read or update production Firestore from this path.
+_dev_airports = TTLCache(maxsize=64, ttl=60)
+_dev_airport_lock = Lock()
+
+
+def dev_airport_document(airport_key):
+    with _dev_airport_lock:
+        if airport_key not in _dev_airports:
+            airports = load_airports_config()
+            if airport_key not in airports:
+                raise HTTPException(status_code=404, detail="Unknown airport.")
+            cfg = airports[airport_key]
+            runways = landing.load_runways(tuple(a.get("icao") for a in airports.values()))
+            start = time.monotonic()
+            data = get_aircraft_data(*resolve_airport_fetch_config(airport_key, cfg))
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            _dev_airports[airport_key] = build_airport_document(
+                airport_key, cfg, {}, data, elapsed_ms, "dev", runways.get(cfg.get("icao"))
+            )
+        return _dev_airports[airport_key].copy()
+
+
+def firestore_airport_document(airport_key):
     try:
         client = get_firestore_client()
         snap = client.collection(FIRESTORE_COLLECTION).document(airport_key).get()
@@ -932,13 +1027,39 @@ def get_cached_airport(code: str, response: Response):
     if not snap.exists:
         raise HTTPException(status_code=404, detail=f"No cache available for code '{airport_key}'.")
 
+    return snap.to_dict() or {}
+
+
+@app.get("/cached")
+def get_cached_airport(code: str, response: Response, mode: str = "departures"):
+    airport_key = (code or "").strip().lower()
+    if not airport_key or not AIRPORT_KEY_RE.match(airport_key):
+        raise HTTPException(status_code=400, detail="Missing or invalid code.")
+
+    if DEV == "True":
+        cached_doc = dev_airport_document(airport_key)
+    else:
+        cached_doc = firestore_airport_document(airport_key)
     response.headers["Cache-Control"] = "public, max-age=5"
-    cached_doc = snap.to_dict() or {}
+    approaches = cached_doc.pop("landing", None)
+    if mode.lower() == "landing":
+        if approaches is None:
+            raise HTTPException(status_code=404, detail="Approach data is not available yet.")
+        updated = cached_doc["updatedAt"]
+        stale = time.time() - updated > 120
+        return {
+            "airportKey": airport_key, "code": cached_doc["code"],
+            "title": f"What's Landing at {cached_doc['code']}?",
+            "updatedAt": updated, "provider": cached_doc["provider"],
+            "stale": stale, "results": [] if stale else approaches,
+        }
     return filter_cached_results_for_recency(cached_doc)
 
 
 @app.post("/poll")
 def poll_cache(request: Request):
+    if DEV == "True":
+        raise HTTPException(status_code=404, detail="Scheduled polling is disabled in dev.")
     validate_poll_secret(request)
 
     run_started = utc_now()
@@ -1000,6 +1121,14 @@ def poll_cache(request: Request):
     try:
         airports = load_airports_config()
         airport_items = list(airports.items())
+        try:
+            runways = landing.load_runways(tuple(
+                cfg.get("icao") for cfg in airports.values() if isinstance(cfg, dict)
+            ))
+        except (OSError, KeyError, ValueError) as exc:
+            # Keep the existing departure cache available if the runway file is missing.
+            runways = {}
+            errors.append({"code": "_runways", "error": str(exc)})
 
         for idx, (airport_key_raw, airport_cfg) in enumerate(airport_items):
             airport_key = str(airport_key_raw).strip().lower()
@@ -1042,57 +1171,10 @@ def poll_cache(request: Request):
                 provider_data = get_aircraft_data(fetch_lat, fetch_lon, fetch_dist_km)
                 provider_ms = int((time.time() - provider_t0) * 1000)
 
-                aircraft_list = provider_data.get("aircraft", []) if isinstance(provider_data, dict) else []
-                if not isinstance(aircraft_list, list):
-                    aircraft_list = []
-
-                results = build_cached_results_for_airport(airport_key, airport_cfg, aircraft_list)
-                now_epoch = int(utc_now().timestamp())
-                prev_meta = existing_doc.get("meta") if isinstance(existing_doc.get("meta"), dict) else {}
-                prev_stats_version = _coerce_int(prev_meta.get("view_stats_version"))
-                prev_stats_raw = (
-                    prev_meta.get("view_stats")
-                    if prev_stats_version == VIEW_STATS_VERSION and isinstance(prev_meta.get("view_stats"), dict)
-                    else {}
+                cache_doc = build_airport_document(
+                    airport_key, airport_cfg, existing_doc, provider_data, provider_ms,
+                    run_id, runways.get(airport_cfg.get("icao")),
                 )
-                view_stats: Dict[str, Dict[str, Any]] = {}
-
-                for result in results:
-                    view_name = str(result.get("view", "")).strip()
-                    if not view_name:
-                        continue
-
-                    prev_stat = prev_stats_raw.get(view_name)
-                    if not isinstance(prev_stat, dict):
-                        prev_stat = {}
-
-                    last_positive_at = _coerce_int(prev_stat.get("lastPositiveAt"))
-                    if bool(result.get("active")):
-                        last_positive_at = now_epoch
-
-                    view_stats[view_name] = {
-                        "lastPositiveAt": last_positive_at,
-                        "primary": bool(result.get("primary", False)),
-                    }
-
-                cache_doc = {
-                    "airportKey": airport_key,
-                    "code": airport_cfg.get("code", airport_key.upper()),
-                    "title": airport_cfg.get("title", f"What's Taking Off at {airport_key.upper()}?"),
-                    "updatedAt": now_epoch,
-                    "provider": "adsb.fi",
-                    "results": results,
-                    "meta": {
-                        "fetch_lat": fetch_lat,
-                        "fetch_lon": fetch_lon,
-                        "fetch_dist_km": fetch_dist_km,
-                        "aircraft_count": len(aircraft_list),
-                        "poll_run_id": run_id,
-                        "provider_call_ms": provider_ms,
-                        "view_stats": view_stats,
-                        "view_stats_version": VIEW_STATS_VERSION,
-                    },
-                }
 
                 client.collection(FIRESTORE_COLLECTION).document(airport_key).set(cache_doc)
                 updated.append(airport_key)
@@ -1103,8 +1185,8 @@ def poll_cache(request: Request):
                         "run_id": run_id,
                         "airport_key": airport_key,
                         "provider_call_ms": provider_ms,
-                        "aircraft_count": len(aircraft_list),
-                        "result_count": len(results),
+                        "aircraft_count": cache_doc["meta"]["aircraft_count"],
+                        "result_count": len(cache_doc["results"]),
                         "severity": "INFO",
                     }
                 )
@@ -1170,6 +1252,35 @@ def poll_cache(request: Request):
     }
 
 
+def heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output):
+    match = heard.find_heard(
+        data["aircraft"], lat, lon, snapshot_age_s=snapshot_age(data, time.time()),
+        radius_km=dist, elevation_ft=elevation_ft, max_alt=max_alt, movement=movement,
+    )
+    message = heard.describe_pass(match) if match else heard.NO_MATCH
+    if output in ("text", "siri"):
+        return Response(content=message, media_type="text/plain")
+    if not match:
+        return build_empty_aircraft_payload(message)
+
+    ac = match.aircraft
+    return {
+        "flight": str(ac.get("flight") or "").strip() or "N/A",
+        "desc": ac.get("desc") or ac.get("t") or "Unknown aircraft",
+        "alt_baro": str(ac["alt_baro"]) if ac.get("alt_baro") is not None else None,
+        "alt_geom": ac.get("alt_geom"),
+        "gs": ac.get("gs"), "track": ac.get("track"),
+        "year": ac.get("year"), "ownop": ac.get("ownOp"),
+        "distance_km": round(match.distance_km, 1),
+        "bearing": round(match.bearing) % 360,
+        "relative_speed_knots": calculate_relative_speed(float(ac["gs"]), float(ac["track"]), match.bearing),
+        "closest_distance_km": round(match.closest_km, 2),
+        "seconds_since_pass": round(match.seconds_since_pass, 1),
+        "seconds_since_sound": round(match.seconds_since_sound, 1),
+        "message": message,
+    }
+
+
 # find nearest plane
 @app.get("/nearest_plane")
 def nearest_plane(
@@ -1179,14 +1290,47 @@ def nearest_plane(
     dist: Optional[float] = 5.0,
     max_alt: Optional[float] = None,
     movement: Optional[str] = None,
-    format: Optional[str] = "text"
+    format: Optional[str] = "text",
+    mode: Optional[str] = None,
+    elevation_ft: float = 0,
 ):
 
     if dist is None:
         dist = float(DISTANCE)
 
-    data = get_aircraft_data(lat, lon, dist)
+    output = format.lower()
+    siri = output == "siri"
+    use_heard = (mode or ("heard" if siri else "nearest")).lower() == "heard"
+    # Keep the original upstream radius and selection for existing Shortcuts.
+    # Only Just Passed needs a wider snapshot, in nautical miles.
+    if use_heard and not (
+        0 < dist <= heard.SEARCH_KM and -90 <= lat <= 90 and -180 <= lon <= 180
+        and -2000 <= elevation_ft <= 30000
+    ):
+        raise HTTPException(status_code=422, detail="Invalid coordinates, elevation or pass radius.")
+    try:
+        data = get_aircraft_data(lat, lon, heard.SEARCH_NM if use_heard else dist)
+        if (use_heard or siri) and (
+            not isinstance(data, dict) or not isinstance(data.get("aircraft"), list)
+            or snapshot_age(data, time.time()) > MAX_POSITION_AGE_S
+        ):
+            raise HTTPException(status_code=502, detail="Invalid aircraft data.")
+    except HTTPException as exc:
+        if siri and exc.status_code == 502:
+            return Response("I couldn't get flight data right now. Please try again.", media_type="text/plain")
+        raise
+    if use_heard:
+        return heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output)
+
     aircraft_list = data.get('aircraft', [])
+    if siri:
+        nearest, _ = find_nearest_aircraft(aircraft_list, lat, lon, max_alt, movement)
+        message = "I couldn't find an aircraft nearby."
+        if nearest:
+            bearing = calculate_bearing(lat, lon, nearest["lat"], nearest["lon"])
+            identity = heard.spoken_identity(nearest)
+            message = f"The closest aircraft is {identity}, {heard.spoken_location(nearest, bearing)}."
+        return Response(content=message, media_type="text/plain")
 
     # no aircraft returned, sorry
     if not aircraft_list:
