@@ -1,3 +1,27 @@
+#traffic {
+    border: 1px solid var(--chatbox-border);
+    border-radius: 999px;
+    display: flex;
+    width: fit-content;
+    margin-inline: auto;
+    padding: 3px;
+}
+#traffic[hidden] { display: none; }
+#traffic a {
+    padding: 8px 18px;
+    border-radius: inherit;
+    text-decoration: none;
+    color: var(--text-color);
+    white-space: nowrap;
+}
+@media (max-width: 380px) {
+    #traffic a { padding-inline: 10px; }
+}
+#traffic a[aria-current] {
+    background: var(--text-color);
+    color: var(--background-color);
+}
+
 .panel {
     background-color: var(--chatbox-background);
     color: var(--text-color);

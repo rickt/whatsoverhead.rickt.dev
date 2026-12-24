@@ -146,6 +146,11 @@
         <div class="text-center my-3">
             <a href="/" class="site-logo-link"><img src="/static/takingoff.png" class="img-fluid site-logo-img" alt="What's Taking Off?"></a>
             <p class="h3 fw-bold site-title">What's Overhead?{% if dev %} (dev){% endif %}</p>
+            <nav id="traffic" class="mb-3" aria-label="Airport traffic">
+                <a id="overheadLink" href="/" aria-current="page">Overhead</a>
+                <a id="departuresLink" href="/static/takingoff/airport.html">Taking Off</a>
+                <a id="landingLink" href="/static/takingoff/airport.html?mode=landing">Landing</a>
+            </nav>
             <button id="findPlaneBtn" class="btn btn-primary">Find Nearest Aircraft</button>
             <div><button id="heardBtn" class="btn btn-link mt-2" style="color:var(--link-color)">What did I just hear?</button></div>
             <div id="result" aria-live="polite"></div>
@@ -326,13 +331,15 @@
             }
             items.forEach((item) => {
                 const a = document.createElement('a')
-                a.href = `/static/takingoff/airport.html?code=${encodeURIComponent(item.key)}`
+                a.href = airportUrl(item.key, false)
                 a.textContent = item.code
                 airportLinksEl.appendChild(a)
             })
         }
 
         document.addEventListener('DOMContentLoaded', () => {
+            const code = new URLSearchParams(location.search).get('code')
+            if (code && /^[a-z]{3}$/i.test(code)) showTrafficLinks(code.toLowerCase(), 'overhead')
             displayMessage("Choose a search to identify an aircraft near you.")
             loadSupportedAirports().then(renderAirportLinks)
         })

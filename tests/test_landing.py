@@ -136,3 +136,15 @@ class DevelopmentServiceTest(ShortcutTest):
         self.assertIn('id="airportLinks"', page)
         self.assertNotIn("api-dev.whatsoverhead", page)
         self.assertNotIn("googletagmanager", page)
+
+
+class HomeNavigationTest(ShortcutTest):
+    def test_overhead_tab_and_airport_choosers(self):
+        for path in ["/", "/index.html"]:
+            with self.subTest(path=path):
+                page = self.client.get(path).text
+                nav = page.split('<nav id="traffic"', 1)[1].split('</nav>', 1)[0]
+                self.assertIn('href="/" aria-current="page">Overhead', nav)
+                self.assertIn('href="/static/takingoff/airport.html">Taking Off', nav)
+                self.assertIn('href="/static/takingoff/airport.html?mode=landing">Landing', nav)
+                self.assertEqual(nav.count('aria-current'), 1)

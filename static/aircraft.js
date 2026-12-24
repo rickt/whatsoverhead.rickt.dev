@@ -1,3 +1,20 @@
+function airportUrl(code, landing) {
+    const params = new URLSearchParams();
+    if (code) params.set('code', code);
+    if (landing) params.set('mode', 'landing');
+    const query = params.toString();
+    return '/static/takingoff/airport.html' + (query ? '?' + query : '');
+}
+
+function showTrafficLinks(code, mode) {
+    const nav = document.getElementById('traffic');
+    document.getElementById('overheadLink').href = code ? '/?code=' + encodeURIComponent(code) : '/';
+    document.getElementById('departuresLink').href = airportUrl(code, false);
+    document.getElementById('landingLink').href = airportUrl(code, true);
+    document.getElementById(mode + 'Link').setAttribute('aria-current', 'page');
+    nav.hidden = false;
+}
+
 // Keep provider text out of URLs. Older cached rows may have no address.
 function aircraftLink(label, icao) {
     if (typeof icao !== 'string' || !/^[0-9a-f]{6}$/i.test(icao)) {

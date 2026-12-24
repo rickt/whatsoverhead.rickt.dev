@@ -145,27 +145,6 @@
             margin-bottom: 16px;
         }
 
-        #traffic {
-            border: 1px solid var(--chatbox-border);
-            border-radius: 999px;
-            display: inline-flex;
-            padding: 3px;
-        }
-        #traffic[hidden] { display: none; }
-        #traffic a {
-            padding: 8px 18px;
-            border-radius: inherit;
-            text-decoration: none;
-            color: var(--text-color);
-            white-space: nowrap;
-        }
-        @media (max-width: 380px) {
-            #traffic a { padding-inline: 10px; }
-        }
-        #traffic a[aria-current] {
-            background: var(--text-color);
-            color: var(--background-color);
-        }
     </style>
 
 </head>
@@ -181,7 +160,7 @@
 
             <p id="headline" class="h3 fw-bold site-title">What's Taking Off?</p>
             <nav id="traffic" aria-label="Airport traffic" hidden>
-                <a href="/">Overhead</a>
+                <a id="overheadLink" href="/">Overhead</a>
                 <a id="departuresLink">Taking Off</a>
                 <a id="landingLink">Landing</a>
             </nav>
@@ -248,20 +227,6 @@
         const API_BASE = location.hostname.endsWith('.rickt.dev')
             ? 'https://api.whatsoverhead.rickt.dev' : '';
         const landing = new URLSearchParams(location.search).get('mode') === 'landing';
-
-        function airportUrl(code, showLanding) {
-            return '/static/takingoff/airport.html?code=' + encodeURIComponent(code)
-                + (showLanding ? '&mode=landing' : '');
-        }
-
-        function showTrafficLinks(code) {
-            const departures = document.getElementById('departuresLink');
-            const arrivals = document.getElementById('landingLink');
-            departures.href = airportUrl(code, false);
-            arrivals.href = airportUrl(code, true);
-            (landing ? arrivals : departures).setAttribute('aria-current', 'page');
-            document.getElementById('traffic').hidden = false;
-        }
 
         function getRoute() {
             const params = new URLSearchParams(window.location.search);
@@ -443,14 +408,15 @@
             try {
                 panelsEl.innerHTML = '';
                 const { code, view } = getRoute();
-                const supportedAirports = standalone ? [] : await loadSupportedAirports().catch(() => []);
-                if (standalone || (!code && !supportedAirports.length)) {
+                if (standalone) {
                     setTitleAndHeader("Airport traffic");
                     setHintText('Live data is unavailable here. Choose an airport to open the live site.');
                     const airports = ['cdg', 'hnd', 'jfk', 'lax', 'lga', 'lgw', 'lhr', 'nrt'];
                     renderAirportLinks(airports.map(key => ({key})), '', 'https://whatsoverhead.rickt.dev');
                     return;
                 }
+                showTrafficLinks(code, landing ? 'landing' : 'departures');
+                const supportedAirports = await loadSupportedAirports().catch(() => []);
                 renderAirportLinks(supportedAirports, code);
                 const airportsByKey = {};
                 supportedAirports.forEach(a => {
@@ -459,8 +425,10 @@
                 });
 
                 if (!code) {
-                    setTitleAndHeader("Airport traffic");
-                    setHintText('Choose an airport to see takeoffs and landings.');
+                    setTitleAndHeader(landing ? "What's Landing?" : "What's Taking Off?");
+                    setHintText(supportedAirports.length
+                        ? 'Choose an airport.'
+                        : 'Airport list unavailable. Try again shortly.');
                     return;
                 }
 
@@ -478,7 +446,6 @@
                 }
 
                 const guessedCode = code.toUpperCase();
-                showTrafficLinks(code);
                 setTitleAndHeader(`What's ${landing ? 'Landing' : 'Taking Off'} at ${guessedCode}?`);
                 const loadingPanel = createPanel(`${guessedCode} — Loading`, '');
                 panelsEl.appendChild(loadingPanel.panel);
