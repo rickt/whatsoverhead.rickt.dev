@@ -57,6 +57,22 @@ Use `format=json&include_icao=true` with either lookup mode to get the aircraft
 address in `icao` for a match. The site uses this address for ADS-B Exchange links.
 If the address is missing or invalid, the site shows plain text.
 
+## Flight rows
+
+The site uses `/nearest_plane` with `format=web` for Overhead and Just Passed.
+This returns one flight row or a `message` if there is no match. Existing
+`text`, `json` and `siri` responses stay the same.
+
+All views use `config/airlines.json` to look up the three-letter callsign prefix.
+The file contains common display names. Check new prefixes against the
+[FAA company designators](https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html).
+The service reads the file once at startup. This lookup needs no network request.
+The inferred airline can differ from the airline that sold the ticket.
+
+A flight row includes `airline`, `ownop` and `year` when available. If the lookup
+has no match, the site can show the reported owner or operator. A registration
+alone does not identify an airline.
+
 ## Airport pages
 
 Open `/static/takingoff/airport.html?code=lax`. Select **Taking Off** or **Landing**.

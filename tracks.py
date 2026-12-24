@@ -26,6 +26,11 @@ def number(value):
     return result if isfinite(result) else None
 
 
+def vertical_rate(ac):
+    rate = number(ac.get("geom_rate"))
+    return rate if rate is not None else number(ac.get("baro_rate"))
+
+
 def snapshot_age(data, now):
     timestamp = number(data.get("now"))
     if timestamp is None:
@@ -70,7 +75,5 @@ def read_track(ac, snapshot_age_s):
     age += snapshot_age_s
     if age > MAX_POSITION_AGE_S or abs(lat) > 90 or abs(lon) > 180:
         return None
-    rate = number(ac.get("geom_rate"))
-    if rate is None:
-        rate = number(ac.get("baro_rate"))
+    rate = vertical_rate(ac)
     return Track(lat, lon, altitude, gs * 1852 / 3600, heading, rate or 0, age, rate is not None)

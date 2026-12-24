@@ -104,12 +104,18 @@ class TrafficTest(ShortcutTest):
         self.runway = next(r for r in landing.load_runways(("KLAX",))["KLAX"] if r.name == "24L")
 
     def test_shared_fields_history_and_legacy(self):
-        self.snapshot.return_value = {"aircraft": [outbound(self.runway), inbound(self.runway, flight="AFR41", hex="781DD7")]}
+        self.snapshot.return_value = {"aircraft": [
+            outbound(self.runway, year=2018, ownOp="A TRUSTEE"),
+            inbound(self.runway, flight="AFR41", hex="781DD7"),
+        ]}
         url = "/cached?code=lax"
         dep = self.client.get(url + "&mode=departures").json()
         arr = self.client.get(url + "&mode=landing").json()
         self.assertEqual(dep.keys(), arr.keys())
         self.assertEqual(dep["results"][0].keys(), arr["results"][0].keys())
+        self.assertEqual(dep["results"][0]["airline"], "United Airlines")
+        self.assertEqual(dep["results"][0]["year"], 2018)
+        self.assertEqual(arr["results"][0]["airline"], "Air France")
         self.assertEqual(dep["results"][0]["icao"], "aabcde")
         self.assertEqual(arr["results"][0]["icao"], "781dd7")
         self.assertFalse(dep["recent"])

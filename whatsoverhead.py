@@ -12,6 +12,7 @@ from cachetools import TTLCache
 import heard
 import landing
 import departures
+from aircraft import overhead_row
 from tracks import MAX_POSITION_AGE_S, aircraft_icao, snapshot_age
 from math import radians, cos, sin, asin, sqrt, atan2, degrees
 import os
@@ -701,7 +702,7 @@ def find_nearest_aircraft(
 
     if nearest:
         log_entry = {
-            "flight": nearest.get('flight', 'N/A').strip(),
+            "flight": (nearest.get('flight') or 'N/A').strip(),
             "description": nearest.get('desc', 'Unknown TIS-B aircraft'),
             "altitude_baro": nearest.get('alt_baro'),
             "altitude_geom": nearest.get('alt_geom'),
@@ -1173,6 +1174,17 @@ def heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output
         data["aircraft"], lat, lon, snapshot_age_s=snapshot_age(data, time.time()),
         radius_km=dist, elevation_ft=elevation_ft, max_alt=max_alt, movement=movement,
     )
+    if output == "web":
+        if not match:
+            return {"message": heard.NO_MATCH}
+        row = overhead_row(match.aircraft, match.distance_km, match.bearing)
+        row.update(
+            seconds_since_pass=round(match.seconds_since_pass),
+            pass_overhead=match.elevation >= 60,
+            pass_altitude_ft=round(match.pass_altitude_ft, -2),
+        )
+        return row
+
     message = heard.describe_pass(match) if match else heard.NO_MATCH
     if output in ("text", "siri"):
         return Response(content=message, media_type="text/plain")
@@ -1241,28 +1253,31 @@ def nearest_plane(
         return heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output, include_icao)
 
     aircraft_list = data.get('aircraft', [])
+    nearest_aircraft, distance_km = find_nearest_aircraft(aircraft_list, lat, lon, max_alt, movement)
     if siri:
-        nearest, _ = find_nearest_aircraft(aircraft_list, lat, lon, max_alt, movement)
         message = "I couldn't find an aircraft nearby."
-        if nearest:
-            bearing = calculate_bearing(lat, lon, nearest["lat"], nearest["lon"])
-            identity = heard.spoken_identity(nearest)
-            message = f"The closest aircraft is {identity}, {heard.spoken_location(nearest, bearing)}."
+        if nearest_aircraft:
+            bearing = calculate_bearing(lat, lon, nearest_aircraft["lat"], nearest_aircraft["lon"])
+            identity = heard.spoken_identity(nearest_aircraft)
+            message = f"The closest aircraft is {identity}, {heard.spoken_location(nearest_aircraft, bearing)}."
         return Response(content=message, media_type="text/plain")
 
-    # no aircraft returned, sorry
-    if not aircraft_list:
-        payload = build_empty_aircraft_payload("No aircraft found within the specified radius.")
-        if format.lower() == "text":
-            return Response(content=payload["message"], media_type="text/plain")
-        return AircraftResponse(**payload)
-
-    nearest_aircraft, distance_km = find_nearest_aircraft(aircraft_list, lat, lon, max_alt, movement)
     if not nearest_aircraft:
-        payload = build_empty_aircraft_payload("No aircraft found within the specified radius.")
-        if format.lower() == "text":
-            return Response(content=payload["message"], media_type="text/plain")
-        return AircraftResponse(**payload)
+        message = "No aircraft found within the specified radius."
+        if output == "web":
+            return {"message": message}
+        if output == "text":
+            return Response(content=message, media_type="text/plain")
+        return AircraftResponse(**build_empty_aircraft_payload(message))
+
+    if output == "web":
+        bearing = calculate_bearing(lat, lon, nearest_aircraft["lat"], nearest_aircraft["lon"])
+        row = overhead_row(nearest_aircraft, distance_km, bearing)
+        if row["track_deg"] is not None and row["speed_knots"] is not None:
+            row["relative_speed_knots"] = round(calculate_relative_speed(
+                row["speed_knots"], row["track_deg"], bearing
+            ))
+        return row
 
     payload = build_aircraft_payload(nearest_aircraft, lat, lon, distance_km)
 

@@ -9,6 +9,8 @@ on:
       - whatsoverhead.py
       - heard.py
       - tracks.py
+      - aircraft.py
+      - config/airlines.json
       - landing.py
       - departures.py
       - config/airports.json
