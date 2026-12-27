@@ -65,7 +65,6 @@ class AirportCacheTest(ShortcutTest):
     @patch.object(site, "validate_poll_secret")
     @patch.object(site, "acquire_poller_lock", return_value=(True, None))
     @patch.object(site, "release_poller_lock")
-    @patch.object(site, "POLL_SLEEP_MS", 0)
     def test_single_poll_populates_both_views(self, release, acquire, validate):
         config = site.load_airports_config()
         ends = load_runways(tuple(cfg["icao"] for cfg in config.values()))
@@ -75,6 +74,7 @@ class AirportCacheTest(ShortcutTest):
         self.assertEqual(poll["errors"], [])
         self.assertEqual(poll["updated"], list(config))
         self.assertEqual(self.fetch.call_count, len(config))
+        self.assertEqual(self.limiter.background_calls, len(config))
         self.assertEqual(self.doc.set.call_count, len(config))
         docs = {call.args[0]["airportKey"]: call.args[0] for call in self.doc.set.call_args_list}
         self.assertTrue(all("landing" in d for d in docs.values()))

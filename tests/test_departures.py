@@ -95,7 +95,6 @@ class DepartureTest(unittest.TestCase):
 
 
 @patch.object(site, "DEV", "True")
-@patch.object(site, "POLL_SLEEP_MS", 0)
 class TrafficTest(ShortcutTest):
     def setUp(self):
         super().setUp()

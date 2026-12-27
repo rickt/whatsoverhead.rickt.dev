@@ -199,6 +199,23 @@ first poll supplies the data.
           }
           ```
 
+## Shared adsb.fi request limit
+
+The site, Siri and the scheduled airport refresh share one request queue.
+The service starts one adsb.fi request at a time. The minimum interval between
+starts is `POLL_SLEEP_MS` (default 1,100 ms, minimum 1,000 ms). A waiting
+interactive lookup takes priority over the next scheduled airport request.
+Cache reads do not use the queue.
+
+After HTTP 429, the service waits at least one interval and retries once.
+If adsb.fi specifies a longer `Retry-After`, the whole queue waits that long.
+An interactive lookup has 10 seconds to start its requests. The poller reserves
+the last 10 seconds of its lease for the final response. If the delay exceeds
+the deadline, the service returns an error and keeps the existing airport data.
+
+The queue runs in memory. Each Cloud Run service uses one instance with one
+Uvicorn worker. Use a shared queue across processes before increasing either count.
+
 ## Development service
 
 Use the dev Cloud Run URL for both the site and the API.

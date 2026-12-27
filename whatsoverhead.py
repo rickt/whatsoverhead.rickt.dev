@@ -7,7 +7,9 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from typing import Optional, Any, Dict, List, Tuple
 import requests
-from threading import Lock
+from collections import deque
+from email.utils import parsedate_to_datetime
+from threading import Condition, Lock
 from cachetools import TTLCache
 import heard
 import landing
@@ -53,6 +55,7 @@ FIRESTORE_DB = os.getenv("FIRESTORE_DB")
 FIRESTORE_COLLECTION = os.getenv("FIRESTORE_COLLECTION", "airport_cache")
 FIRESTORE_LOCK_DOC = os.getenv("FIRESTORE_LOCK_DOC", "locks/poller")
 POLL_SLEEP_MS = int(os.getenv("POLL_SLEEP_MS", "1100"))
+PROVIDER_TIMEOUT_S = 10
 POLL_LEASE_SECONDS = int(os.getenv("POLL_LEASE_SECONDS", "55"))
 ACTIVE_VIEW_WINDOW_SECONDS = int(os.getenv("ACTIVE_VIEW_WINDOW_SECONDS", str(7 * 24 * 60 * 60)))
 AIRPORTS_CONFIG_PATH = os.getenv("AIRPORTS_CONFIG_PATH", "config/airports.json")
@@ -718,23 +721,88 @@ def find_nearest_aircraft(
 
     return nearest, min_distance
 
-_dev_provider_lock = Lock()
-_dev_next_request = 0.0
+
+def retry_after_seconds(value):
+    """Retry-After can specify seconds or an HTTP date."""
+    if not isinstance(value, str) or not value:
+        return 0
+    try:
+        if value.isdigit():
+            return float(int(value))
+        return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError):
+        return 0
 
 
-def get_aircraft_data(lat: float, lon: float, dist: float):
-    global _dev_next_request
-    if DEV == "True":
-        # The dev service runs a single process. Space out interactive and
-        # airport lookups together, including failed requests.
-        with _dev_provider_lock:
-            time.sleep(max(0, _dev_next_request - time.monotonic()))
-            _dev_next_request = time.monotonic() + POLL_SLEEP_MS / 1000
-    # set the external ads-b api url
+class ProviderLimiter:
+    """One process-wide adsb.fi budget, with interactive requests first."""
+
+    def __init__(self, interval):
+        self.interval = interval
+        self.condition = Condition()
+        self.interactive = deque()
+        self.background = deque()
+        self.background_calls = 0
+        self.next_start = 0.0
+        self.busy = False
+
+    def _acquire(self, background, deadline):
+        queue = self.background if background else self.interactive
+        ticket = object()
+        with self.condition:
+            queue.append(ticket)
+            try:
+                while True:
+                    now = time.monotonic()
+                    if now >= deadline or self.next_start > deadline:
+                        raise requests.Timeout("Flight data queue timed out.")
+                    # Recheck priority after every wakeup. A sleeping poller
+                    # cannot reserve the next slot ahead of a new lookup.
+                    first = (self.interactive or self.background)[0]
+                    if self.busy or first is not ticket:
+                        self.condition.wait(deadline - now)
+                    elif now < self.next_start:
+                        self.condition.wait(self.next_start - now)
+                    else:
+                        self.busy = True
+                        self.next_start = now + self.interval
+                        if background:
+                            self.background_calls += 1
+                        return
+            finally:
+                queue.remove(ticket)
+                self.condition.notify_all()
+
+    def get(self, url, *, background, deadline):
+        self._acquire(background, deadline)
+        cooldown = 0
+        try:
+            response = requests.get(url, timeout=PROVIDER_TIMEOUT_S)
+            if response.status_code == 429:
+                cooldown = max(self.interval, retry_after_seconds(response.headers.get("Retry-After")))
+            return response
+        finally:
+            with self.condition:
+                if cooldown:
+                    self.next_start = time.monotonic() + cooldown
+                self.busy = False
+                self.condition.notify_all()
+
+
+# Cloud Run uses one instance and one Uvicorn worker per service.
+provider_limiter = ProviderLimiter(max(1.0, POLL_SLEEP_MS / 1000))
+
+
+def get_aircraft_data(lat: float, lon: float, dist: float, *, background=False, deadline=None):
     url = f"{ADSB_API}/lat/{lat}/lon/{lon}/dist/{dist}"
+    if deadline is None:
+        deadline = time.monotonic() + PROVIDER_TIMEOUT_S
 
     try:
-        response = requests.get(url, timeout=10)
+        response = provider_limiter.get(url, background=background, deadline=deadline)
+        if response.status_code == 429:
+            # Retry once through the same queue, including the shared cooldown.
+            response = provider_limiter.get(url, background=background, deadline=deadline)
         response.raise_for_status()
         return response.json()
     except requests.exceptions.RequestException as e:
@@ -1032,11 +1100,12 @@ def poll_cache(request: Request):
             "run_id": run_id,
         }
 
-    provider_calls = 0
+    calls_before_poll = provider_limiter.background_calls
+    # Leave time for the last HTTP call before the poll lease expires.
+    poll_deadline = time.monotonic() + POLL_LEASE_SECONDS - PROVIDER_TIMEOUT_S
 
     try:
         airports = load_airports_config()
-        airport_items = list(airports.items())
         try:
             runways = landing.load_runways(tuple(
                 cfg.get("icao") for cfg in airports.values() if isinstance(cfg, dict)
@@ -1046,7 +1115,7 @@ def poll_cache(request: Request):
             runways = {}
             errors.append({"code": "_runways", "error": str(exc)})
 
-        for idx, (airport_key_raw, airport_cfg) in enumerate(airport_items):
+        for airport_key_raw, airport_cfg in airports.items():
             airport_key = str(airport_key_raw).strip().lower()
 
             if not airport_key or not AIRPORT_KEY_RE.match(airport_key):
@@ -1061,7 +1130,6 @@ def poll_cache(request: Request):
                 skipped.append(airport_key)
                 continue
 
-            did_provider_call = False
             try:
                 ends = runways[airport_cfg["icao"]]
                 fetch = landing.coverage(ends)
@@ -1083,9 +1151,7 @@ def poll_cache(request: Request):
                     )
 
                 provider_t0 = time.time()
-                did_provider_call = True
-                provider_calls += 1
-                provider_data = get_aircraft_data(*fetch)
+                provider_data = get_aircraft_data(*fetch, background=True, deadline=poll_deadline)
                 provider_ms = int((time.time() - provider_t0) * 1000)
 
                 cache_doc = build_airport_document(
@@ -1119,10 +1185,6 @@ def poll_cache(request: Request):
                         "severity": "ERROR",
                     }
                 )
-            finally:
-                # Enforce headroom against the provider's 1 req/sec limit.
-                if did_provider_call and idx < (len(airport_items) - 1):
-                    time.sleep(max(POLL_SLEEP_MS, 0) / 1000.0)
     except Exception as e:
         err_text = get_error_text(e)
         errors.append({"code": "_poll", "error": err_text})
@@ -1154,7 +1216,7 @@ def poll_cache(request: Request):
             "updated": updated,
             "skipped": skipped,
             "errors": errors,
-            "provider_calls": provider_calls,
+            "provider_calls": provider_limiter.background_calls - calls_before_poll,
             "severity": "INFO",
         }
     )
