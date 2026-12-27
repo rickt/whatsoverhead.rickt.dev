@@ -2,6 +2,7 @@
 import re
 from dataclasses import dataclass
 from math import cos, isfinite, radians, sin
+from typing import Optional
 
 
 MAX_POSITION_AGE_S = 15
@@ -46,7 +47,7 @@ class Track:
     lon: float
     altitude_ft: float
     speed_m_s: float
-    heading: float
+    heading: Optional[float]
     rate_ft_min: float
     age_s: float
     has_rate: bool
@@ -56,11 +57,13 @@ class Track:
         dx = (self.lon - lon + 180) % 360 - 180
         east = 6371000 * radians(dx) * cos(radians((lat + self.lat) / 2))
         north = 6371000 * radians(self.lat - lat)
+        if self.heading is None:
+            return east, north
         advance = self.speed_m_s * self.age_s
         return east + advance * sin(radians(self.heading)), north + advance * cos(radians(self.heading))
 
 
-def read_track(ac, snapshot_age_s):
+def read_track(ac, snapshot_age_s, *, require_motion=True):
     if not isinstance(ac, dict) or str(ac.get("alt_baro")).lower() == "ground":
         return None
     altitude = number(ac.get("alt_geom"))
@@ -68,9 +71,15 @@ def read_track(ac, snapshot_age_s):
         altitude = number(ac.get("alt_baro"))
     lat, lon, gs, heading = (number(ac.get(k)) for k in ("lat", "lon", "gs", "track"))
     age = number(ac.get("seen_pos", ac.get("seen", 0)))
-    if None in (lat, lon, gs, heading, age, altitude):
+    if None in (lat, lon, gs, age, altitude):
         return None
-    if not (0 < gs < 1000 and 0 <= heading <= 360 and age >= 0):
+    if require_motion and (gs == 0 or heading is None):
+        return None
+    if heading is None and ac.get("track") is not None:
+        return None
+    if heading is not None and not 0 <= heading <= 360:
+        return None
+    if not (0 <= gs < 1000 and age >= 0):
         return None
     age += snapshot_age_s
     if age > MAX_POSITION_AGE_S or abs(lat) > 90 or abs(lon) > 180:

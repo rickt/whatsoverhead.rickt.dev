@@ -21,23 +21,52 @@ uses the free [adsb.fi](https://adsb.fi) [ADS-B API](https://github.com/adsbfi/o
 2. use as an API
 * `/nearest_plane` URL takes parameters and returns JSON or text as you prefer
 
-## Just Passed and Siri
+## Siri and Smart mode
+
+Name the Shortcut “What aircraft is overhead?”
+Set the URL action to the URL below. Keep the Latitude and Longitude variables
+in place of the braces.
+
+```text
+https://api.whatsoverhead.rickt.dev/nearest_plane?format=siri&lat={Latitude}&lon={Longitude}
+```
+
+Keep the `/health` request, location actions and **Speak Contents of URL** action.
+If the URL already has `format=siri` and no `mode`, no change is necessary.
+Shortcuts that send only coordinates still get the original nearest aircraft text.
+
+`format=siri` selects Smart mode by default. One request gets one ADS-B snapshot.
+The server checks these conditions in order.
+
+1. If aircraft are overhead now, report the one with the highest elevation angle
+   within the search radius. The minimum angle is 60 degrees above the horizon.
+2. Otherwise, check for a recent pass at the same minimum angle. The aircraft
+   can now be outside the radius. Estimate when its sound reached the listener.
+   Consider sound that arrived in the last 40 seconds. Report the most likely
+   aircraft, the time since the pass and its current distance and direction.
+3. Otherwise, report the nearest eligible aircraft within the radius.
+   Give the horizontal distance and direction separately from the altitude.
+
+Smart mode ignores positions older than 15 seconds. Below 5 knots, it requires
+at least 200 ft/min of vertical motion or a rotorcraft report at least 500 ft
+above the specified observer elevation. These slow aircraft can qualify for
+a current position only. Siri gives the reported aircraft altitude.
+The height above the listener can be different.
+
+Use `mode=smart` to select Smart mode explicitly. With `format=json`, a match
+includes `match_type` (`overhead`, `passed` or `nearby`). Only `passed` includes
+the pass timing fields. Smart mode and Just Passed use the same distance
+and elevation parameters below.
+
+Use `mode=nearest&format=siri` for the closest aircraft only.
+Use `mode=heard&format=siri` for the original Just Passed estimate.
+Siri receives plain text. If the provider fails, Siri gets a spoken error
+message with HTTP 200 so the Shortcut can read it.
+
+## Just Passed
 
 Select **What did I just hear?** on the home page to identify a recent flight.
 **Find Nearest Aircraft** still selects the closest aircraft by horizontal distance.
-
-Existing iOS Shortcuts can keep their URLs. To use Just Passed, append
-`&format=siri` after the Longitude variable in the `/nearest_plane` URL.
-Keep the `/health` request, location actions and **Speak Contents of URL** action as they are.
-Use the Latitude and Longitude variables in place of the braces below.
-
-```text
-https://api.whatsoverhead.rickt.dev/nearest_plane?lat={Latitude}&lon={Longitude}&format=siri
-```
-
-Siri gets short, plain text. If the provider fails, Siri gets a spoken error message
-with HTTP 200 so the Shortcut can read it. Use `&mode=nearest&format=siri` to
-hear the closest aircraft instead.
 
 For other clients, use `mode=heard` with `format=text` or `format=json`.
 The server gets one snapshot within 17 nautical miles. It projects each
@@ -53,7 +82,7 @@ in feet if known. The default is sea level.
 For a match, JSON includes `closest_distance_km`, `seconds_since_pass` and
 `seconds_since_sound`. Negative times indicate a future event.
 
-Use `format=json&include_icao=true` with either lookup mode to get the aircraft
+Use `format=json&include_icao=true` with any lookup mode to get the aircraft
 address in `icao` for a match. The site uses this address for ADS-B Exchange links.
 If the address is missing or invalid, the site shows plain text.
 

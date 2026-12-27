@@ -1169,30 +1169,36 @@ def poll_cache(request: Request):
     }
 
 
-def heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output, include_icao):
-    match = heard.find_heard(
+def overhead_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output, include_icao, mode):
+    smart = mode == "smart"
+    select = heard.find_smart if smart else heard.find_heard
+    match = select(
         data["aircraft"], lat, lon, snapshot_age_s=snapshot_age(data, time.time()),
         radius_km=dist, elevation_ft=elevation_ft, max_alt=max_alt, movement=movement,
     )
-    if output == "web":
-        if not match:
-            return {"message": heard.NO_MATCH}
-        row = overhead_row(match.aircraft, match.distance_km, match.bearing)
-        row.update(
-            seconds_since_pass=round(match.seconds_since_pass),
-            pass_overhead=match.elevation >= 60,
-            pass_altitude_ft=round(match.pass_altitude_ft, -2),
-        )
-        return row
-
-    message = heard.describe_pass(match) if match else heard.NO_MATCH
+    describe = heard.describe_smart if smart else heard.describe_pass
+    empty = heard.SMART_NO_MATCH if smart else heard.NO_MATCH
+    message = describe(match) if match else empty
     if output in ("text", "siri"):
         return Response(content=message, media_type="text/plain")
     if not match:
-        return build_empty_aircraft_payload(message)
+        return {"message": message} if output == "web" else build_empty_aircraft_payload(message)
+
+    recent = match.recent if smart else match
+    if output == "web":
+        row = overhead_row(match.aircraft, match.distance_km, match.bearing)
+        if smart:
+            row["match_type"] = match.kind
+        if recent:
+            row.update(
+                seconds_since_pass=round(recent.seconds_since_pass),
+                pass_overhead=recent.elevation >= heard.OVERHEAD_DEG,
+                pass_altitude_ft=round(recent.pass_altitude_ft, -2),
+            )
+        return row
 
     ac = match.aircraft
-    return {
+    result = {
         **({"icao": aircraft_icao(ac)} if include_icao else {}),
         "flight": str(ac.get("flight") or "").strip() or "N/A",
         "desc": ac.get("desc") or ac.get("t") or "Unknown aircraft",
@@ -1202,12 +1208,19 @@ def heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output
         "year": ac.get("year"), "ownop": ac.get("ownOp"),
         "distance_km": round(match.distance_km, 1),
         "bearing": round(match.bearing) % 360,
-        "relative_speed_knots": calculate_relative_speed(float(ac["gs"]), float(ac["track"]), match.bearing),
-        "closest_distance_km": round(match.closest_km, 2),
-        "seconds_since_pass": round(match.seconds_since_pass, 1),
-        "seconds_since_sound": round(match.seconds_since_sound, 1),
+        "relative_speed_knots": (calculate_relative_speed(float(ac["gs"]), float(ac["track"]), match.bearing)
+                                 if ac.get("track") is not None else None),
         "message": message,
     }
+    if smart:
+        result["match_type"] = match.kind
+    if recent:
+        result.update(
+            closest_distance_km=round(recent.closest_km, 2),
+            seconds_since_pass=round(recent.seconds_since_pass, 1),
+            seconds_since_sound=round(recent.seconds_since_sound, 1),
+        )
+    return result
 
 
 # find nearest plane
@@ -1230,17 +1243,18 @@ def nearest_plane(
 
     output = format.lower()
     siri = output == "siri"
-    use_heard = (mode or ("heard" if siri else "nearest")).lower() == "heard"
+    selection = (mode or ("smart" if siri else "nearest")).lower()
+    wide_search = selection in ("heard", "smart")
     # Keep the original upstream radius and selection for existing Shortcuts.
-    # Only Just Passed needs a wider snapshot, in nautical miles.
-    if use_heard and not (
+    # Both pass-aware modes need a wider snapshot, in nautical miles.
+    if wide_search and not (
         0 < dist <= heard.SEARCH_KM and -90 <= lat <= 90 and -180 <= lon <= 180
         and -2000 <= elevation_ft <= 30000
     ):
         raise HTTPException(status_code=422, detail="Invalid coordinates, elevation or pass radius.")
     try:
-        data = get_aircraft_data(lat, lon, heard.SEARCH_NM if use_heard else dist)
-        if (use_heard or siri) and (
+        data = get_aircraft_data(lat, lon, heard.SEARCH_NM if wide_search else dist)
+        if (wide_search or siri) and (
             not isinstance(data, dict) or not isinstance(data.get("aircraft"), list)
             or snapshot_age(data, time.time()) > MAX_POSITION_AGE_S
         ):
@@ -1249,8 +1263,9 @@ def nearest_plane(
         if siri and exc.status_code == 502:
             return Response("I couldn't get flight data right now. Please try again.", media_type="text/plain")
         raise
-    if use_heard:
-        return heard_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output, include_icao)
+    if wide_search:
+        return overhead_response(data, lat, lon, dist, max_alt, movement, elevation_ft, output,
+                                 include_icao, selection)
 
     aircraft_list = data.get('aircraft', [])
     nearest_aircraft, distance_km = find_nearest_aircraft(aircraft_list, lat, lon, max_alt, movement)

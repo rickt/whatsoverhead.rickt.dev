@@ -1,7 +1,7 @@
 import unittest
 from math import degrees
 
-from heard import describe_pass, find_heard, spoken_identity
+from heard import describe_pass, describe_smart, find_heard, find_smart, spoken_identity
 from tracks import snapshot_age
 
 
@@ -69,3 +69,33 @@ class HeardTest(unittest.TestCase):
                          "N123, a Robinson R44")
         self.assertEqual(spoken_identity(dict(flight="XYZ19", ownOp="TRUST")), "XYZ19")
         self.assertEqual(spoken_identity({}), "an unidentified aircraft")
+
+
+class SmartTest(unittest.TestCase):
+    def test_only_a_recent_high_audible_pass_beats_a_nearby_helicopter(self):
+        heli = plane(0, offset_km=2, flight="N323CH", alt_baro=800, category="A7", gs=0)
+        # At 35,000 ft the sound takes about 31 s to reach the listener.
+        for flight in (plane(29), plane(75), plane(-35), plane(25, offset_km=2, alt_baro=2000)):
+            with self.subTest(flight=flight):
+                match = find_smart([flight, heli], 0, 0)
+                self.assertEqual(match.kind, "nearby")
+                self.assertIs(match.aircraft, heli)
+        for flights in ([plane(39), heli], [heli, plane(39)]):
+            match = find_smart(flights, 0, 0)
+            self.assertEqual(match.kind, "passed")
+            self.assertAlmostEqual(match.recent.seconds_since_pass, 39)
+
+    def test_prefers_sound_timing_and_accounts_for_position_age(self):
+        match = find_smart([plane(51), plane(35, seen_pos=2, flight="AFR24ZY")],
+                           0, 0, snapshot_age_s=2)
+        self.assertAlmostEqual(match.recent.seconds_since_pass, 39)
+        self.assertIn("Air France flight 24ZY", describe_smart(match))
+        self.assertIsNone(find_smart([plane(25, seen_pos=14)], 0, 0, snapshot_age_s=2))
+
+    def test_elevation_changes_overhead_angle_and_closest_pass_radius(self):
+        aircraft = plane(0, alt_baro=6000, offset_km=0.8)
+        self.assertEqual(find_smart([aircraft], 0, 0).kind, "overhead")
+        match = find_smart([aircraft], 0, 0, elevation_ft=5000)
+        self.assertEqual(match.kind, "nearby")
+        self.assertIn("800 metres north of you", describe_smart(match))
+        self.assertIsNone(find_smart([plane(39, offset_km=2)], 0, 0, radius_km=1))
