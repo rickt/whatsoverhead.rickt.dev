@@ -25,6 +25,9 @@ class ShortcutTest(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(site.app)
         self.addCleanup(self.client.close)
+        limiter = patch.object(site, "provider_limiter", site.ProviderLimiter(0))
+        self.limiter = limiter.start()
+        self.addCleanup(limiter.stop)
         provider = patch.object(site.requests, "get")
         self.fetch = provider.start()
         self.addCleanup(provider.stop)
