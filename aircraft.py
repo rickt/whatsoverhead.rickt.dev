@@ -1,12 +1,51 @@
 """Aircraft information for the website. Shortcut text has its own formatter."""
 import json
+from math import atan2, degrees, radians, sin
 from pathlib import Path
 import re
 
+from routes import flight_route
 from tracks import aircraft_icao, number, vertical_rate
 
 
 AIRLINES = json.loads((Path(__file__).parent / "config" / "airlines.json").read_text(encoding="utf-8"))
+DIRECTIONS = ("north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest")
+
+
+def sky_guide(ac, distance_km, bearing, elevation_ft):
+    """Where to look now, facing the aircraft. Elevation is above the horizon."""
+    altitude = number(ac.get("alt_geom"))
+    if altitude is None:
+        altitude = number(ac.get("alt_baro"))
+    if altitude is None or number(elevation_ft) is None or altitude <= elevation_ft:
+        return None
+    angle = round(degrees(atan2((altitude - elevation_ft) * 0.3048, distance_km * 1000)))
+    direction = DIRECTIONS[int((bearing + 22.5) // 45) % 8]
+    motion = None
+    if angle >= 80:
+        look, height = "Look straight up", None
+    else:
+        look = f"Look {direction}"
+        if angle < 15:
+            height = "just above the horizon"
+        elif angle < 35:
+            height = "about a quarter of the way up"
+        elif angle < 56:
+            height = "about halfway up the sky"
+        else:
+            height = "high in the sky"
+        # The component perpendicular to the line of sight sets left/right.
+        # A head-on flight has no reliable sideways direction.
+        track, speed = number(ac.get("track")), number(ac.get("gs"))
+        if track is not None and 0 <= track <= 360 and speed is not None and speed >= 5:
+            across = sin(radians(track - bearing))
+            if abs(across) > 0.25:
+                motion = "left to right" if across > 0 else "right to left"
+    return {"elevation_deg": angle, "look": look, "height": height, "motion": motion}
+
+
+def observer_details(ac, distance_km, bearing, elevation_ft):
+    return {"sky": sky_guide(ac, distance_km, bearing, elevation_ft), "route": flight_route(ac)}
 
 
 def aircraft_details(ac):

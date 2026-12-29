@@ -97,5 +97,7 @@ class SmartTest(unittest.TestCase):
         self.assertEqual(find_smart([aircraft], 0, 0).kind, "overhead")
         match = find_smart([aircraft], 0, 0, elevation_ft=5000)
         self.assertEqual(match.kind, "nearby")
-        self.assertIn("800 metres north of you", describe_smart(match))
+        self.assertIn("Look north, about a quarter of the way up.", describe_smart(match))
+        self.assertIn("800 metres away", describe_smart(match))
+        self.assertEqual(match.details["sky"]["elevation_deg"], 21)
         self.assertIsNone(find_smart([plane(39, offset_km=2)], 0, 0, radius_km=1))

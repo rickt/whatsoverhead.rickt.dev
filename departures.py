@@ -35,7 +35,7 @@ def _alignment(track, runway):
     return abs(cross) + 20 * delta, runway.name, past, status
 
 
-def detect(aircraft, runways, snapshot_age_s, previous, now):
+def detect(aircraft, runways, snapshot_age_s, previous, now, *, airport=None):
     rows = []
     history = {key: row for key, row in previous.items()
                if row["lastSeenAt"] > now - HISTORY_SECONDS}
@@ -52,7 +52,7 @@ def detect(aircraft, runways, snapshot_age_s, previous, now):
             continue
         _, name, past, status = best
         reference = "past_end" if past >= 0 else "before_end"
-        row = flight_row(ac, track, name, abs(past), reference, status)
+        row = flight_row(ac, track, name, abs(past), reference, status, airport=airport)
         key = str(ac.get("hex") or ac.get("r") or ac.get("flight") or "").strip().upper()
         if key:
             if key in current:

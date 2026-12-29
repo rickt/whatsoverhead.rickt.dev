@@ -14,9 +14,10 @@ from cachetools import TTLCache
 import heard
 import landing
 import departures
-from aircraft import overhead_row
-from tracks import MAX_POSITION_AGE_S, aircraft_icao, snapshot_age
-from math import radians, cos, sin, asin, sqrt, atan2, degrees
+from aircraft import observer_details, overhead_row
+from tracks import (MAX_POSITION_AGE_S, aircraft_icao, calculate_bearing, haversine_distance,
+                    read_track, snapshot_age)
+from math import atan2, cos, degrees, hypot, radians
 import os
 import json
 import hmac
@@ -591,19 +592,6 @@ def filter_cached_results_for_recency(cached_doc: Dict[str, Any]) -> Dict[str, A
     meta["view_stats_version"] = VIEW_STATS_VERSION
     return doc
 
-def calculate_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
-    # calculate the bearing between two lat/lon points
-    lat1_rad = radians(lat1)
-    lat2_rad = radians(lat2)
-    delta_lon = radians(lon2 - lon1)
-
-    x = sin(delta_lon) * cos(lat2_rad)
-    y = cos(lat1_rad) * sin(lat2_rad) - sin(lat1_rad) * cos(lat2_rad) * cos(delta_lon)
-
-    initial_bearing_rad = atan2(x, y)
-    initial_bearing_deg = (degrees(initial_bearing_rad) + 360) % 360
-    return int(round(initial_bearing_deg))
-
 def calculate_relative_speed(gs: float, aircraft_track: float, user_to_aircraft_bearing: float) -> float:
     # calculate the bearing from aircraft to user
     aircraft_to_user_bearing = (user_to_aircraft_bearing + 180) % 360
@@ -816,17 +804,6 @@ def get_ordinal_direction(bearing: int) -> str:
     directions = ["north", "northeast", "east", "southeaast", "south", "southwest", "west", "northweest"]
     return directions[direction_index]
 
-def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    # calculates the distance between two points using the haversine formula
-    r_km = 6371.0
-    lat1_rad, lon1_rad, lat2_rad, lon2_rad = map(radians, [lat1, lon1, lat2, lon2])
-    dlon = lon2_rad - lon1_rad
-    dlat = lat2_rad - lat1_rad
-    a = sin(dlat/2)**2 + cos(lat1_rad) * cos(lat2_rad) * sin(dlon/2)**2
-    c = 2 * asin(sqrt(a))
-    distance_km = r_km * c
-    return distance_km
-
 #
 # api endpoints
 #
@@ -891,8 +868,9 @@ def build_airport_document(airport_key, airport_cfg, existing_doc, provider_data
         raise HTTPException(status_code=502, detail="Aircraft data is out of date.")
 
     now_epoch = int(now)
+    code = airport_cfg.get("code", airport_key.upper())
     rows, history = departures.detect(
-        aircraft_list, ends, age, existing_doc.get("departureHistory", {}), now_epoch
+        aircraft_list, ends, age, existing_doc.get("departureHistory", {}), now_epoch, airport=code
     )
     results = build_cached_results_for_airport(airport_cfg["views"], rows, fetch_lat, fetch_lon)
     prev_meta = existing_doc.get("meta") if isinstance(existing_doc.get("meta"), dict) else {}
@@ -924,12 +902,12 @@ def build_airport_document(airport_key, airport_cfg, existing_doc, provider_data
 
     cache_doc = {
         "airportKey": airport_key,
-        "code": airport_cfg.get("code", airport_key.upper()),
+        "code": code,
         "title": airport_cfg.get("title", f"What's Taking Off at {airport_key.upper()}?"),
         "updatedAt": now_epoch,
         "provider": "adsb.fi",
         "results": results,
-        "landing": landing.approaches(aircraft_list, ends, age),
+        "landing": landing.approaches(aircraft_list, ends, age, airport=code),
         "departures": rows,
         "departureHistory": history,
         "meta": {
@@ -1238,17 +1216,17 @@ def overhead_response(data, lat, lon, dist, max_alt, movement, elevation_ft, out
         data["aircraft"], lat, lon, snapshot_age_s=snapshot_age(data, time.time()),
         radius_km=dist, elevation_ft=elevation_ft, max_alt=max_alt, movement=movement,
     )
-    describe = heard.describe_smart if smart else heard.describe_pass
-    empty = heard.SMART_NO_MATCH if smart else heard.NO_MATCH
-    message = describe(match) if match else empty
-    if output in ("text", "siri"):
-        return Response(content=message, media_type="text/plain")
     if not match:
+        message = heard.SMART_NO_MATCH if smart else heard.NO_MATCH
+        if output in ("text", "siri"):
+            return Response(content=message, media_type="text/plain")
         return {"message": message} if output == "web" else build_empty_aircraft_payload(message)
 
     recent = match.recent if smart else match
     if output == "web":
         row = overhead_row(match.aircraft, match.distance_km, match.bearing)
+        row.update(match.details if smart else observer_details(
+            match.aircraft, match.distance_km, match.bearing, elevation_ft))
         if smart:
             row["match_type"] = match.kind
         if recent:
@@ -1259,6 +1237,9 @@ def overhead_response(data, lat, lon, dist, max_alt, movement, elevation_ft, out
             )
         return row
 
+    message = heard.describe_smart(match) if smart else heard.describe_pass(match)
+    if output in ("text", "siri"):
+        return Response(content=message, media_type="text/plain")
     ac = match.aircraft
     result = {
         **({"icao": aircraft_icao(ac)} if include_icao else {}),
@@ -1276,6 +1257,7 @@ def overhead_response(data, lat, lon, dist, max_alt, movement, elevation_ft, out
     }
     if smart:
         result["match_type"] = match.kind
+        result.update(match.details)
     if recent:
         result.update(
             closest_distance_km=round(recent.closest_km, 2),
@@ -1349,7 +1331,14 @@ def nearest_plane(
 
     if output == "web":
         bearing = calculate_bearing(lat, lon, nearest_aircraft["lat"], nearest_aircraft["lon"])
+        track = read_track(nearest_aircraft, snapshot_age(data, time.time()), require_motion=False)
+        if track and track.age_s and track.heading is not None:
+            east, north = track.offset(lat, lon)
+            distance_km = hypot(east, north) / 1000
+            bearing = degrees(atan2(east, north)) % 360
         row = overhead_row(nearest_aircraft, distance_km, bearing)
+        if track:
+            row.update(observer_details(nearest_aircraft, distance_km, bearing, elevation_ft))
         if row["track_deg"] is not None and row["speed_knots"] is not None:
             row["relative_speed_knots"] = round(calculate_relative_speed(
                 row["speed_knots"], row["track_deg"], bearing

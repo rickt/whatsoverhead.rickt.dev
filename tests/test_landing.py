@@ -69,7 +69,7 @@ class AirportCacheTest(ShortcutTest):
         config = site.load_airports_config()
         ends = load_runways(tuple(cfg["icao"] for cfg in config.values()))
         runway = next(r for r in ends["KLAX"] if r.name == "25L")
-        self.snapshot.return_value = {"aircraft": [inbound(runway)]}
+        self.snapshot.return_value = {"aircraft": [inbound(runway, flight="BAW283")]}
         poll = self.client.post("/poll").json()
         self.assertEqual(poll["errors"], [])
         self.assertEqual(poll["updated"], list(config))
@@ -84,7 +84,8 @@ class AirportCacheTest(ShortcutTest):
         self.assertEqual(departures["results"][0]["view"], "west_primary")
         landing = self.client.get("/cached?code=lax&mode=landing").json()
         self.assertEqual(landing["results"][0]["runway"], "25L")
-        self.assertEqual(landing["results"][0]["flight"], "UAL123")
+        self.assertEqual(landing["results"][0]["route"]["origin"]["code"], "LHR")
+        self.assertEqual(landing["results"][0]["flight"], "BAW283")
         self.assertEqual(landing["updatedAt"], departures["updatedAt"])
         for code, doc in docs.items():
             with self.subTest(code=code):

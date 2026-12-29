@@ -121,8 +121,9 @@ class SpokenShortcuts(ShortcutTest):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-type"], "text/plain; charset=utf-8")
         self.assertEqual(response.text,
+                         "Look east, about halfway up the sky. "
                          "That was probably United flight 123, a Boeing 787-9. "
-                         "It passed overhead about 39 seconds ago and is now 9 kilometres east of you.")
+                         "It passed overhead about 39 seconds ago and is now 9 kilometres away.")
         self.fetch.assert_called_once_with(
             f"{site.ADSB_API}/lat/0.0/lon/0.0/dist/17", timeout=10
         )
@@ -145,7 +146,7 @@ class SpokenShortcuts(ShortcutTest):
         for aircraft in ([low, FAR, overhead], [overhead, FAR, low]):
             self.snapshot.return_value = {"aircraft": aircraft}
             self.assertEqual(self.lookup(format="siri").text,
-                             "There's Delta flight 65, an Airbus A350 overhead now, "
+                             "Look straight up. There's Delta flight 65, an Airbus A350 overhead now, "
                              "at an altitude of 12,000 feet.")
             row = self.lookup(format="web", mode="smart").json()
             self.assertEqual(row["match_type"], "overhead")
@@ -176,8 +177,8 @@ class SpokenShortcuts(ShortcutTest):
             self.assertIn("approaching", response.text)
             self.assertIn("14 seconds", response.text)
             smart = self.lookup(format="siri", **options)
-            self.assertEqual(smart.text, "I don't see anything overhead. There's ABC123, "
-                             "a Boeing 737, 1.1 kilometres east of you, at an altitude of 3,000 feet.")
+            self.assertEqual(smart.text, "Look east, about halfway up the sky. There's ABC123, "
+                             "a Boeing 737, 1.1 kilometres away, at an altitude of 3,000 feet.")
         self.assertIn("United", self.lookup(format="siri", movement="receding").text)
 
     def test_nearby_uses_current_position_and_does_not_require_heading(self):
@@ -189,7 +190,8 @@ class SpokenShortcuts(ShortcutTest):
         self.assertIsNone(data["relative_speed_knots"])
         self.assertEqual(data["icao"], "781dd7")
         self.assertNotIn("seconds_since_pass", data)
-        self.assertIn("3.6 kilometres east of you, at an altitude of 300 feet", data["message"])
+        self.assertIn("Look east, just above the horizon.", data["message"])
+        self.assertIn("3.6 kilometres away, at an altitude of 300 feet", data["message"])
         for filters in ({"dist": 3}, {"movement": "approaching"}, {"elevation_ft": 250}):
             self.assertEqual(self.lookup(format="siri", **filters).text, site.heard.SMART_NO_MATCH)
 

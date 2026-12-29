@@ -163,7 +163,7 @@
     </div>
     <footer class="footer mt-auto py-3 text-center">
         <div class="container">
-            <p class="mb-0">2025 by <a href="https://rickt.dev/" class="text-body">rickt</a> · Data from <a href="https://adsb.fi/">adsb.fi</a></p>
+            <p class="mb-0">2025 by <a href="https://rickt.dev/" class="text-body">rickt</a> · Data from <a href="https://adsb.fi/">adsb.fi</a> · Routes from <a href="https://github.com/vradarserver/standing-data">VRS</a></p>
         </div>
     </footer>
     <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js"></script>
@@ -229,7 +229,8 @@
                 </div>
             `
         }
-        function fetchNearestPlane(lat, lon, heard) {
+        function fetchNearestPlane(coords, heard) {
+            const {latitude: lat, longitude: lon, altitude, altitudeAccuracy} = coords
             const params = new URLSearchParams({
                 lat: lat,
                 lon: lon,
@@ -237,6 +238,10 @@
                 format: "web"
             })
             if (heard) params.set('mode', 'heard')
+            if (Number.isFinite(altitude) && Number.isFinite(altitudeAccuracy) && altitudeAccuracy <= 100) {
+                const feet = Math.round(altitude / 0.3048)
+                if (feet >= -2000 && feet <= 30000) params.set('elevation_ft', feet)
+            }
             const url = `${API_BASE}/nearest_plane?${params.toString()}`
             fetch(url)
                 .then(response => {
@@ -288,7 +293,8 @@
             }
             navigator.geolocation.getCurrentPosition(
                 (position) => {
-                    fetchNearestPlane(position.coords.latitude, position.coords.longitude, heard)
+                    document.getElementById('locationHint').hidden = true
+                    fetchNearestPlane(position.coords, heard)
                 },
                 errorCallback,
                 {

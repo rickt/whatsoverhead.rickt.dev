@@ -6,6 +6,7 @@ from math import atan2, ceil, cos, degrees, hypot, radians, sin
 from pathlib import Path
 
 from aircraft import aircraft_details
+from routes import flight_route
 from tracks import read_track
 
 
@@ -91,7 +92,7 @@ def _alignment(track, runway):
     return lateral + abs(delta) * 20, remaining, runway.name
 
 
-def approaches(aircraft, runways, snapshot_age_s):
+def approaches(aircraft, runways, snapshot_age_s, *, airport=None):
     results = []
     for ac in aircraft:
         track = read_track(ac, snapshot_age_s)
@@ -103,13 +104,16 @@ def approaches(aircraft, runways, snapshot_age_s):
         if not best:
             continue
         _, remaining, name = best
-        results.append(flight_row(ac, track, name, remaining, "threshold"))
+        results.append(flight_row(ac, track, name, remaining, "threshold", airport=airport))
     return sorted(results, key=lambda result: result["distance_km"])
 
 
-def flight_row(ac, track, runway, distance_m, reference, status="detected"):
+def flight_row(ac, track, runway, distance_m, reference, status="detected", *, airport=None):
+    route = (flight_route(ac, arriving=airport) if reference == "threshold"
+             else flight_route(ac, departing=airport))
     return {
         **aircraft_details(ac),
+        "route": route,
         "runway": runway,
         "status": status,
         "distance_km": round(distance_m / 1000, 1),
