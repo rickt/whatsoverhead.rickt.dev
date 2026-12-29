@@ -104,7 +104,7 @@ class TrafficTest(ShortcutTest):
 
     def test_shared_fields_history_and_legacy(self):
         self.snapshot.return_value = {"aircraft": [
-            outbound(self.runway, year=2018, ownOp="A TRUSTEE"),
+            outbound(self.runway, flight="UAL98", year=2018, ownOp="A TRUSTEE"),
             inbound(self.runway, flight="AFR41", hex="781DD7"),
         ]}
         url = "/cached?code=lax"
@@ -113,6 +113,7 @@ class TrafficTest(ShortcutTest):
         self.assertEqual(dep.keys(), arr.keys())
         self.assertEqual(dep["results"][0].keys(), arr["results"][0].keys())
         self.assertEqual(dep["results"][0]["airline"], "United Airlines")
+        self.assertEqual(dep["results"][0]["route"]["destination"]["code"], "MEL")
         self.assertEqual(dep["results"][0]["year"], 2018)
         self.assertEqual(arr["results"][0]["airline"], "Air France")
         self.assertEqual(dep["results"][0]["icao"], "aabcde")
@@ -124,7 +125,7 @@ class TrafficTest(ShortcutTest):
         self.assertFalse(self.client.get(url + "&mode=departures&view=east_alt").json()["results"])
         legacy = self.client.get(url).json()
         self.assertNotIn("departureHistory", legacy)
-        self.assertIn("UAL123", legacy["results"][0]["message"])
+        self.assertIn("UAL98", legacy["results"][0]["message"])
         self.fetch.assert_called_once()
 
         self.snapshot.return_value = {"aircraft": []}

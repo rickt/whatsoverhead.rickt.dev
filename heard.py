@@ -1,10 +1,11 @@
 """Estimate a recent pass from one ADS-B position and ground velocity."""
 from dataclasses import dataclass
+from functools import cached_property
 from math import atan2, ceil, cos, degrees, hypot, radians, sin
 import re
 from typing import Optional
 
-from aircraft import aircraft_details
+from aircraft import DIRECTIONS, aircraft_details, observer_details
 from tracks import number, read_track
 
 
@@ -17,7 +18,6 @@ NO_MATCH = "I couldn't identify a plane that recently passed nearby."
 SMART_NO_MATCH = "I couldn't find an aircraft overhead or nearby."
 OVERHEAD_DEG = 60
 MIN_PASS_SPEED_M_S = 5 * 1852 / 3600  # 5 knots
-DIRECTIONS = ("north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest")
 
 
 @dataclass
@@ -98,7 +98,12 @@ class SmartMatch:
     distance_km: float
     bearing: float
     kind: str
+    observer_elevation_ft: float
     recent: Optional[Pass] = None
+
+    @cached_property
+    def details(self):
+        return observer_details(self.aircraft, self.distance_km, self.bearing, self.observer_elevation_ft)
 
 
 def find_smart(aircraft, lat, lon, *, snapshot_age_s=0, radius_km=5, elevation_ft=0,
@@ -123,10 +128,10 @@ def find_smart(aircraft, lat, lon, *, snapshot_age_s=0, radius_km=5, elevation_f
             if angle >= OVERHEAD_DEG:
                 if angle > best_angle:
                     best_angle = angle
-                    overhead = SmartMatch(ac, distance / 1000, bearing, "overhead")
+                    overhead = SmartMatch(ac, distance / 1000, bearing, "overhead", elevation_ft)
                 continue
             if nearby is None or distance / 1000 < nearby.distance_km:
-                nearby = SmartMatch(ac, distance / 1000, bearing, "nearby")
+                nearby = SmartMatch(ac, distance / 1000, bearing, "nearby", elevation_ft)
 
         # The aircraft may have left the radius since it passed. Require
         # a high pass whose sound has already had time to reach the listener.
@@ -141,7 +146,7 @@ def find_smart(aircraft, lat, lon, *, snapshot_age_s=0, radius_km=5, elevation_f
     if overhead:
         return overhead
     if recent:
-        return SmartMatch(recent.aircraft, recent.distance_km, recent.bearing, "passed", recent)
+        return SmartMatch(recent.aircraft, recent.distance_km, recent.bearing, "passed", elevation_ft, recent)
     return nearby
 
 
@@ -178,26 +183,35 @@ def spoken_location(ac, bearing):
 
 def describe_smart(match):
     ac = match.aircraft
+    sky, route = match.details["sky"], match.details["route"]
     identity = spoken_identity(ac, use_local_airlines=True)
     altitude = number(ac.get("alt_baro"))
     if altitude is None:
         altitude = number(ac.get("alt_geom"))
     level = f"at an altitude of {altitude:,.0f} feet"
     if match.kind == "overhead":
-        return f"There's {identity} overhead now, {level}."
-
-    km = round(match.distance_km, 1)
-    if km < 1:
-        distance = f"{max(10, round(match.distance_km * 1000, -1)):g} metres"
+        message = f"There's {identity} overhead now, {level}."
     else:
-        distance = "1 kilometre" if km == 1 else f"{km:g} kilometres"
-    direction = DIRECTIONS[round(match.bearing / 45) % 8]
-    where = f"{distance} {direction} of you"
-    if match.recent:
-        seconds = round(match.recent.seconds_since_pass)
-        return (f"That was probably {identity}. It passed overhead about {seconds} seconds ago "
-                f"and is now {where}.")
-    return f"I don't see anything overhead. There's {identity}, {where}, {level}."
+        km = round(match.distance_km, 1)
+        if km < 1:
+            distance = f"{max(10, round(match.distance_km * 1000, -1)):g} metres"
+        else:
+            distance = "1 kilometre" if km == 1 else f"{km:g} kilometres"
+        if match.recent:
+            seconds = round(match.recent.seconds_since_pass)
+            message = (f"That was probably {identity}. It passed overhead about {seconds} seconds ago "
+                       f"and is now {distance} away.")
+        else:
+            message = f"There's {identity}, {distance} away, {level}."
+
+    if sky:
+        cue = sky["look"] + (", " + sky["height"] if sky["height"] else "") + "."
+        if sky["motion"]:
+            cue += f" It's moving {sky['motion']}."
+        message = f"{cue} {message}"
+    if route:
+        message += f" Its likely route is from {route['origin']['city']} to {route['destination']['city']}."
+    return message
 
 
 def describe_pass(match):

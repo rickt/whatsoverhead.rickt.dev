@@ -1,7 +1,7 @@
 """Position and velocity from a single ADS-B snapshot."""
 import re
 from dataclasses import dataclass
-from math import cos, isfinite, radians, sin
+from math import asin, atan2, cos, degrees, isfinite, radians, sin, sqrt
 from typing import Optional
 
 
@@ -86,3 +86,28 @@ def read_track(ac, snapshot_age_s, *, require_motion=True):
         return None
     rate = vertical_rate(ac)
     return Track(lat, lon, altitude, gs * 1852 / 3600, heading, rate or 0, age, rate is not None)
+
+def calculate_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
+    # calculate the bearing between two lat/lon points
+    lat1_rad = radians(lat1)
+    lat2_rad = radians(lat2)
+    delta_lon = radians(lon2 - lon1)
+
+    x = sin(delta_lon) * cos(lat2_rad)
+    y = cos(lat1_rad) * sin(lat2_rad) - sin(lat1_rad) * cos(lat2_rad) * cos(delta_lon)
+
+    initial_bearing_rad = atan2(x, y)
+    initial_bearing_deg = (degrees(initial_bearing_rad) + 360) % 360
+    return int(round(initial_bearing_deg))
+
+
+def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    # calculates the distance between two points using the haversine formula
+    r_km = 6371.0
+    lat1_rad, lon1_rad, lat2_rad, lon2_rad = map(radians, [lat1, lon1, lat2, lon2])
+    dlon = lon2_rad - lon1_rad
+    dlat = lat2_rad - lat1_rad
+    a = sin(dlat/2)**2 + cos(lat1_rad) * cos(lat2_rad) * sin(dlon/2)**2
+    c = 2 * asin(sqrt(min(a, 1)))
+    distance_km = r_km * c
+    return distance_km

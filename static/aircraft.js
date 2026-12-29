@@ -76,13 +76,88 @@ function addPosition(row, flight) {
     }
     const directions = ['North', 'Northeast', 'East', 'Southeast', 'South', 'Southwest', 'West', 'Northwest'];
     const direction = directions[Math.round(flight.bearing / 45) % 8];
-    addText(position, 'strong', `${direction} · ${flight.bearing}°`);
+    const overhead = flight.sky?.elevation_deg >= 80;
+    addText(position, 'strong', overhead ? 'Overhead' : `${direction} · ${flight.bearing}°`);
     addText(position, 'small', distance + ' away');
     const speed = flight.relative_speed_knots;
     if (speed != null) {
         const movement = speed > 0 ? 'Approaching' : 'Receding';
         addText(position, 'small', speed ? `${movement} at ${Math.abs(speed)} kt` : 'Steady distance');
     }
+}
+
+// A font without flag support draws two separate regional indicators.
+function supportsFlags() {
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (!ctx) return false;
+    ctx.font = '24px system-ui';
+    return ctx.measureText('🇬🇧').width < ctx.measureText('🇬').width + ctx.measureText('🇧').width;
+}
+
+const showFlags = supportsFlags();
+
+function addRoute(row, route) {
+    const {origin, destination} = route;
+    const line = addText(row, 'div', '', 'flight-route');
+    const flag = country => showFlags && /^[A-Z]{2}$/.test(country)
+        ? String.fromCodePoint(...Array.from(country, ch => ch.charCodeAt(0) + 127397)) + ' ' : '';
+    for (const airport of [origin, destination]) {
+        if (airport === destination) addText(line, 'span', '→', 'muted');
+        const stop = addText(line, 'span', '');
+        addText(stop, 'b', flag(airport.country) + airport.code);
+        addText(stop, 'span', ' ' + airport.city);
+    }
+    const estimate = addText(line, 'span', 'Estimated', 'muted');
+    estimate.title = 'Route estimated from the callsign';
+}
+
+// North is up. The centre is directly overhead. The nose follows ground track.
+function skyCompass(flight) {
+    function svg(tag, attrs) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        return node;
+    }
+    const rose = svg('svg', {viewBox: '-58 -58 116 116', 'aria-hidden': true, class: 'sky-compass'});
+    rose.append(svg('circle', {r: 40, fill: 'none', stroke: 'currentColor', opacity: 0.36}));
+    for (let i = 0; i < 24; i++) {
+        rose.append(svg('path', {d: i % 3 ? 'M0 -40v3' : 'M0 -40v6',
+            stroke: 'currentColor', opacity: i % 3 ? 0.4 : 0.9, transform: `rotate(${i * 15})`}));
+    }
+    for (const [label, x, y] of [['N', 0, -46], ['E', 51, 4], ['S', 0, 55], ['W', -51, 4]]) {
+        const text = svg('text', {x, y, 'text-anchor': 'middle', fill: 'currentColor'});
+        text.textContent = label;
+        rose.append(text);
+    }
+    const angle = flight.bearing * Math.PI / 180;
+    const radius = (90 - flight.sky.elevation_deg) / 90 * 32;
+    const x = radius * Math.sin(angle), y = -radius * Math.cos(angle);
+    if (radius > 11) {
+        rose.append(svg('line', {x1: 0, y1: 0, x2: x, y2: y, stroke: 'currentColor', 'stroke-dasharray': '2 2'}));
+        rose.append(svg('circle', {r: 2, fill: 'currentColor'}));
+    }
+    const marker = svg('g', {class: 'sky-marker', transform: `translate(${x} ${y})`});
+    if (Number.isFinite(flight.track_deg) && flight.speed_knots >= 5) {
+        marker.append(svg('path', {d: 'M0 -10 Q2 -10 2 -3 L10 2 V4 L2 2 L1.5 7 L4 9 V10 L0 9 L-4 10 V9 L-1.5 7 L-2 2 L-10 4 V2 L-2 -3 Q-2 -10 0 -10Z',
+            transform: `rotate(${flight.track_deg})`}));
+    } else {
+        marker.append(svg('circle', {r: 5}));
+    }
+    rose.append(marker);
+    return rose;
+}
+
+function addSkyGuide(row, flight) {
+    const sky = flight.sky;
+    const guide = addText(row, 'div', '', 'sky-guide');
+    guide.appendChild(skyCompass(flight));
+    const copy = addText(guide, 'div', '');
+    addText(copy, 'b', sky.look);
+    const angle = sky.elevation_deg + '°';
+    addText(copy, 'small', sky.height
+        ? sky.height[0].toUpperCase() + sky.height.slice(1) + ' (' + angle + ')'
+        : angle + ' above the horizon', 'muted');
+    if (sky.motion) addText(copy, 'small', 'Moving ' + sky.motion);
 }
 
 function addMotion(row, flight) {
@@ -104,7 +179,7 @@ function passSummary(flight) {
     const seconds = flight.seconds_since_pass;
     if (seconds < -3) return `Could pass ${where} in about ${-seconds} seconds`;
     if (seconds <= 3) return flight.pass_overhead ? 'Overhead now' : 'Nearby now';
-    return `Likely passed ${where} about ${seconds} seconds ago at ${flight.pass_altitude_ft.toLocaleString('en-US')} ft`;
+    return `Likely passed ${where} about ${seconds} seconds ago at ${flight.pass_altitude_ft.toLocaleString('en-US')}\u00a0ft`;
 }
 
 function flightRow(flight, recent = false) {
@@ -121,6 +196,7 @@ function flightRow(flight, recent = false) {
     addText(identity, 'small', aircraftDescription(flight));
     addPosition(row, flight);
     addMotion(row, flight);
+    if (flight.route) addRoute(row, flight.route);
     if (recent) {
         addText(row, 'small', '', 'status').dataset.seen = flight.lastSeenAt;
     } else if (flight.status === 'possible') {
@@ -128,5 +204,6 @@ function flightRow(flight, recent = false) {
     } else if (flight.seconds_since_pass != null) {
         addText(row, 'small', passSummary(flight), 'status');
     }
+    if (flight.sky) addSkyGuide(row, flight);
     return row;
 }

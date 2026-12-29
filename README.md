@@ -63,6 +63,42 @@ Use `mode=heard&format=siri` for the original Just Passed estimate.
 Siri receives plain text. If the provider fails, Siri gets a spoken error
 message with HTTP 200 so the Shortcut can read it.
 
+## Where to look
+
+The Overhead page and Smart mode estimate the current direction and angle above
+the horizon from aircraft position, altitude and observer elevation. North is at
+the top of the compass. The centre is directly overhead. The plane points along
+the ground track. A dot indicates that the direction of travel is uncertain.
+Face the indicated direction to follow left or right movement.
+The display shows the position at lookup time. Run the lookup again to update it.
+
+The site uses browser altitude when its reported accuracy is within 100 metres.
+For a Shortcut, supply `elevation_ft` in feet above sea level if known.
+Otherwise the estimate assumes sea level. A higher observer elevation reduces
+the angle. The compass does not need access to the device orientation sensor.
+
+## Estimated routes
+
+Smart mode and the site use a local index of callsigns from
+[Virtual Radar Server standing data](https://github.com/vradarserver/standing-data)
+(CC0). These are estimates. A callsign can change route. The app skips
+multi-stop routes, registration matches and routes that conflict with the
+aircraft position or the selected runway airport. It sends no requests for routes.
+
+`format=web` and `mode=smart&format=json` can include `sky` and `route`.
+The airport rows can also include `route`. If data is missing, the field
+can be absent or null. The original coordinates-only Shortcut and explicit
+`nearest` and `heard` speech formats stay the same.
+
+To refresh the bundled snapshot, download the
+[VRS SQLite extract](https://www.virtualradarserver.co.uk/Files/vrs-standing-data.zip).
+Extract `vrs-standing-data.sqb`. Run the command below from the repository root.
+Include the new `data/routes.zip` in the next release.
+
+```sh
+python data/build_routes.py /path/to/vrs-standing-data.sqb
+```
+
 ## Just Passed
 
 Select **What did I just hear?** on the home page to identify a recent flight.
@@ -168,7 +204,7 @@ first poll supplies the data.
           | max_alt| float  | None    | Max altitude in feet (optional).      |
           | movement| string| None    | Filter: 'receding' or 'approaching'.  |
           | format | string | text    | Response format (text, json or siri). |
-          | mode   | string | nearest | Use heard or nearest. Siri defaults to heard. |
+          | mode   | string | nearest | Use smart, heard or nearest. Siri defaults to smart. |
        ```
       * responses:
         * text:

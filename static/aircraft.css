@@ -23,6 +23,7 @@
 }
 
 .panel {
+    box-sizing: border-box;
     background-color: var(--chatbox-background);
     color: var(--text-color);
     border: 1px solid var(--chatbox-border);
@@ -78,6 +79,39 @@
 .flight .position { grid-column: 3; text-align: right; }
 .flight .motion { grid-area: 1 / 2; text-align: center; }
 .flight .status { grid-column: 1 / -1; }
+.flight-route, .sky-guide {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+}
+.flight-route {
+    gap: 3px 9px;
+    flex-wrap: wrap;
+    margin: 3px 0;
+    font-size: 0.8rem;
+}
+.flight-route b { white-space: nowrap; }
+.sky-guide {
+    margin-top: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--chatbox-border);
+    gap: 16px;
+    line-height: 1.45;
+}
+.sky-guide b { display: block; margin-bottom: 2px; }
+.sky-compass {
+    flex: 0 0 auto;
+    width: clamp(84px, 22vw, 96px);
+    font-size: 13px;
+    font-weight: 600;
+}
+.sky-marker {
+    fill: #cf411e;
+    stroke: var(--chatbox-background);
+    stroke-width: 2;
+    paint-order: stroke;
+}
+[data-theme="dark"] .sky-marker { fill: #ff896e; }
 .recent h2 { font-size: 0.9rem; margin: 12px 0 8px; }
 @media (max-width: 680px) {
     .flight { grid-template-columns: 1fr 1fr; }

@@ -10,6 +10,8 @@ on:
       - heard.py
       - tracks.py
       - aircraft.py
+      - routes.py
+      - data/routes.zip
       - config/airlines.json
       - landing.py
       - departures.py
