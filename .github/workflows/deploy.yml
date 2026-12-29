@@ -8,6 +8,7 @@ on:
     paths:
       - whatsoverhead.py
       - heard.py
+      - lookups.py
       - tracks.py
       - aircraft.py
       - routes.py

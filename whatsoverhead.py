@@ -9,11 +9,13 @@ from typing import Optional, Any, Dict, List, Tuple
 import requests
 from collections import deque
 from email.utils import parsedate_to_datetime
+from ipaddress import ip_address
 from threading import Condition, Lock
 from cachetools import TTLCache
 import heard
 import landing
 import departures
+from lookups import ClientLimiter, LiveSnapshots, fresh_snapshot
 from aircraft import observer_details, overhead_row
 from tracks import (MAX_POSITION_AGE_S, aircraft_icao, calculate_bearing, haversine_distance,
                     read_track, snapshot_age)
@@ -86,20 +88,14 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET"],
     allow_headers=["*"],
-)
-
-# get real IP addr
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-app.add_middleware(
-    ProxyHeadersMiddleware,
-    trusted_hosts="*"
+    expose_headers=["Retry-After"],
 )
 
 
 @app.middleware("http")
-async def add_no_store_for_poll(request: Request, call_next):
+async def prevent_shared_caching(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path in ("/poll", "/poll/"):
+    if request.url.path.rstrip("/") in ("/poll", "/nearest_plane"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -779,6 +775,21 @@ class ProviderLimiter:
 
 # Cloud Run uses one instance and one Uvicorn worker per service.
 provider_limiter = ProviderLimiter(max(1.0, POLL_SLEEP_MS / 1000))
+client_limiter = ClientLimiter()
+live_snapshots = LiveSnapshots()
+
+
+def lookup_client(request):
+    # Direct Cloud Run ingress appends the peer address. Ignore any prefix
+    # sent by the caller. Outside Cloud Run use the ASGI server's peer.
+    if os.getenv("K_SERVICE"):
+        forwarded = request.headers.getlist("x-forwarded-for")
+        if forwarded:
+            try:
+                return str(ip_address(forwarded[-1].rsplit(",", 1)[-1].strip()))
+            except ValueError:
+                pass
+    return request.client.host if request.client else "unknown"
 
 
 def get_aircraft_data(lat: float, lon: float, dist: float, *, background=False, deadline=None):
@@ -1270,7 +1281,7 @@ def overhead_response(data, lat, lon, dist, max_alt, movement, elevation_ft, out
 # find nearest plane
 @app.get("/nearest_plane")
 def nearest_plane(
-    request: Request,  # added to capture incoming request
+    request: Request,
     lat: float,
     lon: float,
     dist: Optional[float] = 5.0,
@@ -1296,12 +1307,18 @@ def nearest_plane(
         and -2000 <= elevation_ft <= 30000
     ):
         raise HTTPException(status_code=422, detail="Invalid coordinates, elevation or pass radius.")
+    retry = client_limiter.retry_after(lookup_client(request))
+    if retry:
+        headers = {"Retry-After": str(retry)}
+        message = f"Please wait {retry} {'second' if retry == 1 else 'seconds'} before trying again."
+        # Both the original and Smart Shortcuts speak the response directly.
+        if output in ("text", "siri"):
+            return Response(message, media_type="text/plain", headers=headers)
+        raise HTTPException(status_code=429, detail=message, headers=headers)
     try:
-        data = get_aircraft_data(lat, lon, heard.SEARCH_NM if wide_search else dist)
-        if (wide_search or siri) and (
-            not isinstance(data, dict) or not isinstance(data.get("aircraft"), list)
-            or snapshot_age(data, time.time()) > MAX_POSITION_AGE_S
-        ):
+        data = live_snapshots.get(lat, lon, heard.SEARCH_NM if wide_search else dist,
+                                  get_aircraft_data, timeout=2 * PROVIDER_TIMEOUT_S)
+        if (wide_search or siri) and not fresh_snapshot(data):
             raise HTTPException(status_code=502, detail="Invalid aircraft data.")
     except HTTPException as exc:
         if siri and exc.status_code == 502:

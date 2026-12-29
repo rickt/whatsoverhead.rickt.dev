@@ -25,6 +25,11 @@ class ShortcutTest(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(site.app)
         self.addCleanup(self.client.close)
+        self.now = 0
+        live = patch.multiple(site, client_limiter=site.ClientLimiter(timer=lambda: self.now),
+                              live_snapshots=site.LiveSnapshots(timer=lambda: self.now))
+        live.start()
+        self.addCleanup(live.stop)
         limiter = patch.object(site, "provider_limiter", site.ProviderLimiter(0))
         self.limiter = limiter.start()
         self.addCleanup(limiter.stop)
@@ -70,7 +75,7 @@ class ExistingShortcuts(ShortcutTest):
                 self.assertNotIn("icao", original)
                 self.fetch.reset_mock()
                 linked = self.lookup(mode=mode, format="json", include_icao=True).json()
-                self.fetch.assert_called_once()
+                self.fetch.assert_not_called()
                 self.assertEqual(linked, dict(original, icao=address))
         self.assertEqual(self.lookup().text, MESSAGE + "\n")
         self.assertNotIn("781dd7", self.lookup(format="siri").text)
@@ -78,6 +83,7 @@ class ExistingShortcuts(ShortcutTest):
     def test_no_link_for_invalid_or_non_icao_addresses(self):
         for address in [None, 123456, "~781dd7", "000000", "ffffff", "123xy5", "a23456&x=y"]:
             with self.subTest(address=address):
+                self.now += 3
                 self.snapshot.return_value = {"aircraft": [dict(NEAR, hex=address)]}
                 self.assertIsNone(self.lookup(format="json", include_icao=True).json()["icao"])
 
@@ -144,6 +150,7 @@ class SpokenShortcuts(ShortcutTest):
         overhead = dict(NEAR, flight="DAL65", desc="AIRBUS A-350", lon=.002, alt_geom=12000)
         low = dict(NEAR, lon=.001, alt_geom=200)
         for aircraft in ([low, FAR, overhead], [overhead, FAR, low]):
+            self.now += 3
             self.snapshot.return_value = {"aircraft": aircraft}
             self.assertEqual(self.lookup(format="siri").text,
                              "Look straight up. There's Delta flight 65, an Airbus A350 overhead now, "
@@ -204,6 +211,7 @@ class SpokenShortcuts(ShortcutTest):
         ]}
         self.assertEqual(self.lookup(format="siri").text, site.heard.SMART_NO_MATCH)
         for heli in (dict(drift, gs=0, track=None, alt_geom=800), dict(drift, baro_rate=400)):
+            self.now += 3
             self.snapshot.return_value = {"aircraft": [heli]}
             self.assertIn("N323CH", self.lookup(format="siri").text)
             self.assertEqual(self.lookup(mode="smart", format="json").json()["match_type"], "nearby")
@@ -213,6 +221,7 @@ class SpokenShortcuts(ShortcutTest):
         self.assertEqual(self.lookup(format="siri").text, site.heard.SMART_NO_MATCH)
         self.assertEqual(self.lookup(format="siri", mode="heard").text, site.heard.NO_MATCH)
         self.assertEqual(self.lookup(mode="heard", format="json").json()["flight"], "N/A")
+        self.now += 3
         self.snapshot.return_value = {"error": "bad snapshot"}
         unavailable = "I couldn't get flight data right now. Please try again."
         self.assertEqual(self.lookup(format="siri").text, unavailable)
