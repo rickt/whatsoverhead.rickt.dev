@@ -63,7 +63,7 @@ class Track:
         return east + advance * sin(radians(self.heading)), north + advance * cos(radians(self.heading))
 
 
-def read_track(ac, snapshot_age_s, *, require_motion=True):
+def read_track(ac, snapshot_age_s, *, require_motion=True, max_age_s=MAX_POSITION_AGE_S):
     if not isinstance(ac, dict) or str(ac.get("alt_baro")).lower() == "ground":
         return None
     altitude = number(ac.get("alt_geom"))
@@ -82,7 +82,7 @@ def read_track(ac, snapshot_age_s, *, require_motion=True):
     if not (0 <= gs < 1000 and age >= 0):
         return None
     age += snapshot_age_s
-    if age > MAX_POSITION_AGE_S or abs(lat) > 90 or abs(lon) > 180:
+    if age > max_age_s or abs(lat) > 90 or abs(lon) > 180:
         return None
     rate = vertical_rate(ac)
     return Track(lat, lon, altitude, gs * 1852 / 3600, heading, rate or 0, age, rate is not None)

@@ -136,7 +136,13 @@ function skyCompass(flight) {
         rose.append(svg('line', {x1: 0, y1: 0, x2: x, y2: y, stroke: 'currentColor', 'stroke-dasharray': '2 2'}));
         rose.append(svg('circle', {r: 2, fill: 'currentColor'}));
     }
+    const lastKnown = Number.isFinite(flight.sky.last_known_age_s);
     const marker = svg('g', {class: 'sky-marker', transform: `translate(${x} ${y})`});
+    if (lastKnown) {
+        marker.classList.add('last-known', 'muted');
+        marker.append(svg('circle', {r: 12, fill: 'var(--chatbox-background)',
+            stroke: 'currentColor', 'stroke-dasharray': '3.5 2.8'}));
+    }
     if (Number.isFinite(flight.track_deg) && flight.speed_knots >= 5) {
         marker.append(svg('path', {d: 'M0 -10 Q2 -10 2 -3 L10 2 V4 L2 2 L1.5 7 L4 9 V10 L0 9 L-4 10 V9 L-1.5 7 L-2 2 L-10 4 V2 L-2 -3 Q-2 -10 0 -10Z',
             transform: `rotate(${flight.track_deg})`}));
@@ -147,13 +153,35 @@ function skyCompass(flight) {
     return rose;
 }
 
+function addLastKnownLabel(copy, initialAge) {
+    const label = addText(copy, 'b', 'Last known position');
+    const age = addText(label, 'span', '', 'position-age muted');
+    age.setAttribute('aria-live', 'off');
+    const start = Date.now();
+    function update() {
+        const seconds = initialAge + Math.floor((Date.now() - start) / 1000);
+        const elapsed = seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm';
+        age.textContent = elapsed + ' ago';
+    }
+    update();
+    const timer = setInterval(() => {
+        if (!age.isConnected) clearInterval(timer);
+        else update();
+    }, 1000);
+}
+
 function addSkyGuide(row, flight) {
     const sky = flight.sky;
     const guide = addText(row, 'div', '', 'sky-guide');
     guide.appendChild(skyCompass(flight));
     const copy = addText(guide, 'div', '');
-    addText(copy, 'b', sky.look);
     const angle = sky.elevation_deg + '°';
+    if (Number.isFinite(sky.last_known_age_s)) {
+        addLastKnownLabel(copy, sky.last_known_age_s);
+        addText(copy, 'small', angle + ' above the horizon', 'muted');
+        return;
+    }
+    addText(copy, 'b', sky.look);
     addText(copy, 'small', sky.height
         ? sky.height[0].toUpperCase() + sky.height.slice(1) + ' (' + angle + ')'
         : angle + ' above the horizon', 'muted');

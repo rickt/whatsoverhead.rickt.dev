@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from aircraft import sky_guide
+from heard import SMART_NO_MATCH
 from routes import flight_route
 from test_shortcuts import ShortcutTest
 import routes
@@ -76,7 +77,36 @@ class SmartRouteTest(ShortcutTest):
         self.assertNotIn("route", self.lookup(**params, format="json").json())
         self.assertNotIn("Look", self.lookup(**params).text)
 
-    def test_no_compass_on_stale_positions(self):
-        self.snapshot.return_value = {"aircraft": [dict(FLIGHT, seen_pos=16)]}
-        web = self.lookup(lat=33.931, lon=-118.38, format="web").json()
-        self.assertNotIn("sky", web)
+    def test_nearest_last_known_position_uses_reported_coordinates(self):
+        params = dict(lat=33.931, lon=-118.38)
+        self.snapshot.return_value = {"now": 1000, "aircraft": [dict(FLIGHT, seen_pos=16)]}
+        with patch("time.time", return_value=1002):
+            web = self.lookup(**params, format="web").json()
+            self.assertEqual(web["sky"], {"last_known_age_s": 18, "elevation_deg": 45})
+            self.assertEqual((web["bearing"], web["distance_km"]), (0, 1.0))
+            self.assertNotIn("relative_speed_knots", web)
+            self.assertNotIn("route", web)
+            self.assertNotIn("sky", self.lookup(**params, format="json").json())
+            for mode in ("smart", "heard"):
+                self.assertNotIn("flight", self.lookup(**params, format="web", mode=mode).json())
+            self.assertEqual(self.lookup(**params, format="siri").text, SMART_NO_MATCH)
+
+    def test_last_known_age_boundaries_and_invalid_positions(self):
+        for age, expected in [(15, "fresh"), (15.1, 16), (30, 30), (30.1, None)]:
+            with self.subTest(age=age):
+                self.now += 3
+                self.snapshot.return_value = {"aircraft": [dict(FLIGHT, seen_pos=age, seen=1)]}
+                web = self.lookup(lat=33.931, lon=-118.38, format="web").json()
+                if expected == "fresh":
+                    self.assertIn("look", web["sky"])
+                    self.assertNotIn("last_known_age_s", web["sky"])
+                    self.assertNotEqual(web["bearing"], 0)
+                elif expected:
+                    self.assertEqual(web["sky"]["last_known_age_s"], expected)
+                else:
+                    self.assertNotIn("sky", web)
+        for fields in (dict(seen_pos=-1), dict(seen_pos=18, track=370), dict(seen_pos=18, alt_geom=200)):
+            self.now += 3
+            self.snapshot.return_value = {"aircraft": [dict(FLIGHT, **fields)]}
+            web = self.lookup(lat=33.931, lon=-118.38, elevation_ft=500, format="web").json()
+            self.assertNotIn("sky", web)

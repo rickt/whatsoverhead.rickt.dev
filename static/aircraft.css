@@ -99,6 +99,8 @@
     line-height: 1.45;
 }
 .sky-guide b { display: block; margin-bottom: 2px; }
+.position-age { white-space: nowrap; font-weight: 400; }
+.position-age::before { content: ' · '; }
 .sky-compass {
     flex: 0 0 auto;
     width: clamp(84px, 22vw, 96px);
@@ -112,6 +114,7 @@
     paint-order: stroke;
 }
 [data-theme="dark"] .sky-marker { fill: #ff896e; }
+.sky-compass .sky-marker.last-known { fill: currentColor; stroke-width: 1.75; }
 .recent h2 { font-size: 0.9rem; margin: 12px 0 8px; }
 @media (max-width: 680px) {
     .flight { grid-template-columns: 1fr 1fr; }
@@ -128,6 +131,9 @@
     }
 }
 @media (max-width: 480px) {
+    .sky-guide b { font-size: 0.9rem; }
+    .position-age { display: block; }
+    .position-age::before { content: none; }
     .flight { grid-template-columns: 1fr auto; }
     .flight .identity { display: contents; }
     .flight .identity small { grid-area: 2 / 1 / auto / -1; }

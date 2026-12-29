@@ -72,6 +72,11 @@ the ground track. A dot indicates that the direction of travel is uncertain.
 Face the indicated direction to follow left or right movement.
 The display shows the position at lookup time. Run the lookup again to update it.
 
+For **Find Nearest Aircraft**, a dashed ring marks the last reported position
+if it was more than 15 seconds and at most 30 seconds old at lookup time.
+The age label updates without another request. The marker stays at the
+reported coordinates. Older positions have no compass.
+
 The site uses browser altitude when its reported accuracy is within 100 metres.
 For a Shortcut, supply `elevation_ft` in feet above sea level if known.
 Otherwise the estimate assumes sea level. A higher observer elevation reduces

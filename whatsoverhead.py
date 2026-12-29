@@ -16,10 +16,10 @@ import heard
 import landing
 import departures
 from lookups import ClientLimiter, LiveSnapshots, fresh_snapshot
-from aircraft import observer_details, overhead_row
+from aircraft import observer_details, overhead_row, sky_guide
 from tracks import (MAX_POSITION_AGE_S, aircraft_icao, calculate_bearing, haversine_distance,
                     read_track, snapshot_age)
-from math import atan2, cos, degrees, hypot, radians
+from math import atan2, ceil, cos, degrees, hypot, radians
 import os
 import json
 import hmac
@@ -59,6 +59,7 @@ FIRESTORE_COLLECTION = os.getenv("FIRESTORE_COLLECTION", "airport_cache")
 FIRESTORE_LOCK_DOC = os.getenv("FIRESTORE_LOCK_DOC", "locks/poller")
 POLL_SLEEP_MS = int(os.getenv("POLL_SLEEP_MS", "1100"))
 PROVIDER_TIMEOUT_S = 10
+LAST_KNOWN_POSITION_LIMIT_S = 30
 POLL_LEASE_SECONDS = int(os.getenv("POLL_LEASE_SECONDS", "55"))
 ACTIVE_VIEW_WINDOW_SECONDS = int(os.getenv("ACTIVE_VIEW_WINDOW_SECONDS", str(7 * 24 * 60 * 60)))
 AIRPORTS_CONFIG_PATH = os.getenv("AIRPORTS_CONFIG_PATH", "config/airports.json")
@@ -1348,7 +1349,16 @@ def nearest_plane(
 
     if output == "web":
         bearing = calculate_bearing(lat, lon, nearest_aircraft["lat"], nearest_aircraft["lon"])
-        track = read_track(nearest_aircraft, snapshot_age(data, time.time()), require_motion=False)
+        track = read_track(nearest_aircraft, snapshot_age(data, time.time()),
+                           require_motion=False, max_age_s=LAST_KNOWN_POSITION_LIMIT_S)
+        if track and track.age_s > MAX_POSITION_AGE_S:
+            # Keep the reported position. Do not project it or infer current motion.
+            row = overhead_row(nearest_aircraft, distance_km, bearing)
+            sky = sky_guide(nearest_aircraft, distance_km, bearing, elevation_ft)
+            if sky:
+                row["sky"] = {"elevation_deg": sky["elevation_deg"],
+                              "last_known_age_s": ceil(track.age_s)}
+            return row
         if track and track.age_s and track.heading is not None:
             east, north = track.offset(lat, lon)
             distance_km = hypot(east, north) / 1000
