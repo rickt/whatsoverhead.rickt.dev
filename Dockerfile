@@ -23,7 +23,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 # env & app code
 COPY .env /app/
-COPY whatsoverhead.py heard.py aircraft.py tracks.py landing.py departures.py routes.py /app/
+COPY whatsoverhead.py lookups.py heard.py aircraft.py tracks.py landing.py departures.py routes.py /app/
 COPY data/runways.csv data/routes.zip /app/data/
 COPY config/ /app/config/
 COPY templates/ /app/templates/

@@ -235,6 +235,25 @@ first poll supplies the data.
           }
           ```
 
+## Live search limits
+
+Both home page buttons stay disabled during a search. They share a minimum
+interval of 3 seconds between requests. The browser can reuse a location
+for 15 seconds. It stops a flight request after 20 seconds and ignores late
+responses.
+
+Each IP address can make 20 requests to `/nearest_plane` in a rolling
+60-second period. This includes cache hits and all output formats.
+Health checks, airport pages and scheduled refreshes have a separate path.
+At the limit, web and JSON requests get HTTP 429. The original text and
+Siri Shortcuts get HTTP 200 with a spoken wait time. Both responses include
+`Retry-After` in seconds.
+
+Concurrent searches share one adsb.fi request if the coordinates and
+provider radius match exactly. The service reuses a fresh snapshot for
+up to 2.5 seconds. It applies filters and formats each answer separately.
+The snapshot cache and IP counters run in memory in each worker.
+
 ## Shared adsb.fi request limit
 
 The site, Siri and the scheduled airport refresh share one request queue.

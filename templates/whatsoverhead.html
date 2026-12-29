@@ -204,6 +204,11 @@
         const resultDiv = document.getElementById('result')
         const airportLinksEl = document.getElementById('airportLinks')
         const findPlaneBtn = document.getElementById('findPlaneBtn')
+        const heardBtn = document.getElementById('heardBtn')
+        const SEARCH_INTERVAL_MS = 3000
+        const FETCH_TIMEOUT_MS = 20000
+        let activeLookup = null
+        let nextSearch = 0
         const API_BASE = location.hostname === 'whatsoverhead.rickt.dev'
             ? 'https://api.whatsoverhead.rickt.dev' : ''
         function displayMessage(message, isError = false) {
@@ -229,7 +234,19 @@
                 </div>
             `
         }
-        function fetchNearestPlane(coords, heard) {
+        function updateButtons() {
+            const remaining = nextSearch - performance.now()
+            findPlaneBtn.disabled = heardBtn.disabled = activeLookup !== null || remaining > 0
+            if (!activeLookup && remaining > 0) setTimeout(updateButtons, Math.ceil(remaining))
+        }
+
+        function finishLookup(controller) {
+            if (activeLookup !== controller) return
+            activeLookup = null
+            updateButtons()
+        }
+
+        async function fetchNearestPlane(coords, heard, controller) {
             const {latitude: lat, longitude: lon, altitude, altitudeAccuracy} = coords
             const params = new URLSearchParams({
                 lat: lat,
@@ -243,25 +260,34 @@
                 if (feet >= -2000 && feet <= 30000) params.set('elevation_ft', feet)
             }
             const url = `${API_BASE}/nearest_plane?${params.toString()}`
-            fetch(url)
-                .then(response => {
-                    if (!response.ok) throw new Error('Flight data unavailable. Try again shortly.')
-                    return response.json()
-                })
-                .then(data => {
-                    if (data?.flight || data?.message) {
-                        displayAircraft(data, lat, lon, heard)
-                    } else {
-                        displayMessage('No data received from the api.', true)
-                    }
-                })
-                .catch(error => {
-                    if (error.message) {
-                        displayMessage(error.message, true)
-                    } else {
-                        displayMessage('An unknown error occurred.', true)
-                    }
-                })
+            showLoading('Looking for aircraft...')
+            nextSearch = performance.now() + SEARCH_INTERVAL_MS
+            const timeout = setTimeout(() => {
+                if (activeLookup !== controller) return
+                controller.abort()
+                displayMessage('The flight search timed out. Please try again.', true)
+                finishLookup(controller)
+            }, FETCH_TIMEOUT_MS)
+            try {
+                const response = await fetch(url, {signal: controller.signal})
+                if (activeLookup !== controller) return
+                if (response.status === 429) {
+                    const seconds = Number(response.headers.get('Retry-After')) || 3
+                    nextSearch = Math.max(nextSearch, performance.now() + seconds * 1000)
+                    displayMessage('Too many searches. Try again when the buttons are available.')
+                    return
+                }
+                if (!response.ok) throw new Error()
+                const data = await response.json()
+                if (activeLookup !== controller) return
+                if (data?.flight || data?.message) displayAircraft(data, lat, lon, heard)
+                else displayMessage('No aircraft data received.', true)
+            } catch {
+                if (activeLookup === controller) displayMessage('Flight data unavailable. Try again shortly.', true)
+            } finally {
+                clearTimeout(timeout)
+                finishLookup(controller)
+            }
         }
 
         function errorCallback(error) {
@@ -283,24 +309,34 @@
         }
 
         findPlaneBtn.addEventListener('click', () => lookup(false))
-        document.getElementById('heardBtn').addEventListener('click', () => lookup(true))
+        heardBtn.addEventListener('click', () => lookup(true))
 
         function lookup(heard) {
-            showLoading()
+            if (activeLookup || performance.now() < nextSearch) return
             if (!navigator.geolocation) {
                 displayMessage('geolocation is not supported by your browser.', true)
                 return
             }
+            const controller = new AbortController()
+            activeLookup = controller
+            nextSearch = performance.now() + SEARCH_INTERVAL_MS
+            updateButtons()
+            showLoading()
             navigator.geolocation.getCurrentPosition(
                 (position) => {
+                    if (activeLookup !== controller) return
                     document.getElementById('locationHint').hidden = true
-                    fetchNearestPlane(position.coords, heard)
+                    fetchNearestPlane(position.coords, heard, controller)
                 },
-                errorCallback,
+                (error) => {
+                    if (activeLookup !== controller) return
+                    errorCallback(error)
+                    finishLookup(controller)
+                },
                 {
                     enableHighAccuracy: true,
                     timeout: 10000,
-                    maximumAge: 0
+                    maximumAge: 15000
                 }
             )
         }

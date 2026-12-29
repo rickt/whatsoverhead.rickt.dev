@@ -63,6 +63,7 @@ class WebLookupTest(ShortcutTest):
         self.assertEqual(row["flight"], "N213PF")
         self.assertIsNone(row["track_deg"])
         self.assertNotIn("relative_speed_knots", row)
+        self.now += 3
         self.snapshot.return_value = {"aircraft": []}
         for mode in ["nearest", "heard"]:
             self.assertEqual(self.lookup(format="web", mode=mode).json().keys(), {"message"})

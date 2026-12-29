@@ -88,6 +88,7 @@ class ProviderTest(ShortcutTest):
         self.assertIn("United flight 123", self.lookup(format="siri").text)
         self.assertEqual(self.fetch.call_count, 2)
         for output in ("siri", "web", "text"):
+            self.now += 3
             self.fetch.reset_mock()
             self.fetch.side_effect = [error(429), error(429)]
             response = self.lookup(format=output)
@@ -100,6 +101,7 @@ class ProviderTest(ShortcutTest):
 
     def test_non_429_failures_release_slot_without_retry(self):
         for failure in (site.requests.Timeout(), error(503)):
+            self.now += 3
             self.fetch.reset_mock()
             self.fetch.side_effect = [failure, self.fetch.return_value]
             self.assertEqual(self.lookup(format="web").status_code, 502)
